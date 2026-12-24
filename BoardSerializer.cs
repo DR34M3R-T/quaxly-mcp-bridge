@@ -71,7 +71,7 @@ internal static class BoardSerializer
         var board = GameReflect.GetBoardState(match);
         if (mm is null || match is null || board is null)
         {
-            return new { inMatch = false, inMatchQueue = SafeGetInMatchQueue() };
+            return new { inMatch = false, inMatchQueue = SafeGetInMatchQueue(), debugMarkCount = DebugSnapshot.HotkeyMarkCount };
         }
 
         BattleLogTracker.EnsureMatch(match.matchID);
@@ -96,7 +96,8 @@ internal static class BoardSerializer
             turnNumber = BattleLogTracker.CurrentTurn,
             latestEventSeq = BattleLogTracker.LatestSeq,
             hasSelection,
-            selectionId
+            selectionId,
+            debugMarkCount = DebugSnapshot.HotkeyMarkCount
         };
     }
 

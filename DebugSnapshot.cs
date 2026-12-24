@@ -19,6 +19,9 @@ internal static class DebugSnapshot
 
     private static volatile bool _watcherStarted;
     private static long _lastTriggerTicks;
+    private static int _hotkeyMarkCount;
+
+    public static int HotkeyMarkCount => Volatile.Read(ref _hotkeyMarkCount);
 
     public static string LogFilePath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -158,6 +161,7 @@ internal static class DebugSnapshot
 
         if (saveToHistory)
         {
+            Interlocked.Increment(ref _hotkeyMarkCount);
             lock (Sync)
             {
                 History.Add(snapshot);

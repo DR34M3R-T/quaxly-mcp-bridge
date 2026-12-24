@@ -140,7 +140,7 @@ internal sealed class LocalHttpServer
                         break;
                     }
                     case "GET /debug/snapshot":
-                        payload = RunOnMainThread(() => DebugSnapshot.CaptureSnapshot("http_snapshot", saveToHistory: true));
+                        payload = RunOnMainThread(() => DebugSnapshot.CaptureSnapshot("http_snapshot", saveToHistory: false));
                         break;
                     case "GET /debug/marks":
                     {
