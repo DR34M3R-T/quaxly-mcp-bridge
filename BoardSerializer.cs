@@ -47,8 +47,21 @@ internal static class BoardSerializer
             sceneName = GetActiveSceneName(),
             inLobby = !inMatch && IsLobbyReady(),
             inMatch,
+            inMatchQueue = SafeGetInMatchQueue(),
             matchId = match?.matchID
         };
+    }
+
+    private static bool SafeGetInMatchQueue()
+    {
+        try
+        {
+            return NetworkMatchController.inMatchQueue;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     public static object BuildPollPayload()
@@ -58,21 +71,26 @@ internal static class BoardSerializer
         var board = GameReflect.GetBoardState(match);
         if (mm is null || match is null || board is null)
         {
-            return new { inMatch = false };
+            return new { inMatch = false, inMatchQueue = SafeGetInMatchQueue() };
         }
 
+        BattleLogTracker.EnsureMatch(match.matchID);
         var activeOp = SelectionTracker.Current;
         var activeSelection = GameReflect.GetSelectionRequest(activeOp);
         bool hasSelection = activeSelection is not null || SelectionTracker.IsMulliganOpen;
         string? selectionId = activeSelection?.selectionID ?? (SelectionTracker.IsMulliganOpen ? "mulligan-confirm" : null);
+        var selfPrizes = match.isPlayer1 ? board.p1Prize : board.p2Prize;
+        bool setupReady = mm.IsSetupPhase && ActionExecutor.IsSetupReadyForMatch(match.matchID, selfPrizes?.Count ?? 0);
 
         return new
         {
             inMatch = true,
+            inMatchQueue = SafeGetInMatchQueue(),
             matchId = match.matchID,
             gameOver = match.gameOver || board.isGameOver,
             isMyTurn = mm.IsMyTurn,
             isSetupPhase = mm.IsSetupPhase,
+            setupReady,
             canPerformNewActions = mm.CanPerformNewActions,
             isOperationProcessing = mm.IsOperationProcessing,
             canEndTurn = match.canEndTurn,
@@ -92,6 +110,8 @@ internal static class BoardSerializer
         {
             return new { inMatch = false };
         }
+
+        BattleLogTracker.EnsureMatch(match.matchID);
 
         var stateInfo = new StateInformation();
         var isP1 = match.isPlayer1;

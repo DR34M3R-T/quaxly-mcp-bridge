@@ -125,6 +125,9 @@ internal sealed class LocalHttpServer
                     case "POST /decks/test":
                         payload = DeckController.StartTestDeck(body);
                         break;
+                    case "POST /decks/matchmaking":
+                        payload = DeckController.StartMatchmaking(body);
+                        break;
                     case "GET /cards":
                     {
                         var ids = query.TryGetValue("ids", out var idsVal)

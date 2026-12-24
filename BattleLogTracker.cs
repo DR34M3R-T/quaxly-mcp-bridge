@@ -161,8 +161,26 @@ internal static class BattleLogTracker
         }
     }
 
+    public static void EnsureMatch(string? matchId)
+    {
+        if (string.IsNullOrEmpty(matchId)) return;
+        lock (Sync)
+        {
+            if (!string.Equals(matchId, _currentMatchId, StringComparison.Ordinal))
+            {
+                Events.Clear();
+                SeenMains.Clear();
+                SeenSubs.Clear();
+                _seq = 0;
+                _currentTurn = 0;
+                _currentMatchId = matchId;
+            }
+        }
+    }
+
     public static object BuildEventsPayload(int sinceSeq, bool includeSelf)
     {
+        EnsureMatch(BoardSerializer.SafeGetMatchManager()?.currentMatch?.matchID);
         lock (Sync)
         {
             return new

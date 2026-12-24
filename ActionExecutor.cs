@@ -41,6 +41,14 @@ internal sealed class DamageAssignment
 
 internal static class ActionExecutor
 {
+    private static string? _setupReadyMatchId;
+
+    public static bool IsSetupReadyForMatch(string? matchId, int selfPrizesCount)
+    {
+        if (selfPrizesCount > 0) return true;
+        return !string.IsNullOrEmpty(matchId) && string.Equals(_setupReadyMatchId, matchId, StringComparison.Ordinal);
+    }
+
     public static object GetActionsPayload()
     {
         var mm = BoardSerializer.SafeGetMatchManager();
@@ -73,7 +81,18 @@ internal static class ActionExecutor
             };
         }
 
-        if ((!mm.IsMyTurn && !mm.IsSetupPhase) || (!mm.IsSetupPhase && !mm.CanPerformNewActions) || mm.IsOperationProcessing || match.gameOver || board.isGameOver)
+        if (!mm.IsSetupPhase && string.Equals(_setupReadyMatchId, match.matchID, StringComparison.Ordinal))
+        {
+            _setupReadyMatchId = null;
+        }
+
+        var selfPrizes = match.isPlayer1 ? board.p1Prize : board.p2Prize;
+        if ((!mm.IsMyTurn && !mm.IsSetupPhase) ||
+            (!mm.IsSetupPhase && !mm.CanPerformNewActions) ||
+            (mm.IsSetupPhase && IsSetupReadyForMatch(match.matchID, selfPrizes?.Count ?? 0)) ||
+            mm.IsOperationProcessing ||
+            match.gameOver ||
+            board.isGameOver)
         {
             return new
             {
@@ -409,6 +428,10 @@ internal static class ActionExecutor
                 return new { ok = true, executed = "Retreat" };
 
             case "endturn":
+                if (mm.IsSetupPhase)
+                {
+                    _setupReadyMatchId = matchId;
+                }
                 MatchUserOperations.EndTurn(matchId, false);
                 return new { ok = true, executed = "EndTurn" };
 

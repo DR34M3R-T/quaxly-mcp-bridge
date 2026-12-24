@@ -60,5 +60,9 @@
       <HintPath>$(ManagedDir)\CardDatabase.DataAccess.dll</HintPath>
       <Private>false</Private>
     </Reference>
+    <Reference Include="TPCIAnywhereCoroutine">
+      <HintPath>$(ManagedDir)\TPCIAnywhereCoroutine.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
   </ItemGroup>
 </Project>

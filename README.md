@@ -99,6 +99,7 @@ dotnet build Quaxly.McpBridge.csproj -c Release `
 | `/decks` | `GET` | 获取卡组列表与当前出战卡组；支持 `?includeCards=true&deckId=...` 附带卡表详情 |
 | `/decks/select` | `POST` | 按 `deckId` 或 `deckName` 切换指定赛制（`Standard`/`Expanded`/`TrainerTrials`）的出战卡组 |
 | `/decks/test` | `POST` | 对指定卡组（或当前出战卡组）发起离线 Test Deck 人机测试，支持可选 `aiDeckId`/`aiDeckName` |
+| `/decks/matchmaking` | `POST` | 选中卡组并进入在线匹配队列（支持 `gameplayType: "Ranked" \| "Casual"` 与 `gameMode`） |
 | `/cards` | `GET` | 按需查询卡库完整卡效与招式文本（`?ids=...&names=...`，逗号分隔） |
 
 ### `POST /action` 请求示例

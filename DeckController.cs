@@ -301,6 +301,191 @@ internal static class DeckController
         return tcs.Task.GetAwaiter().GetResult();
     }
 
+    public static object StartMatchmaking(string body)
+    {
+        if (!UnityMainThreadDispatcher.Exists())
+        {
+            return new { ok = false, error = "UnityMainThreadDispatcher is not initialized." };
+        }
+
+        JObject json;
+        try
+        {
+            json = string.IsNullOrWhiteSpace(body) ? new JObject() : JObject.Parse(body);
+        }
+        catch (Exception ex)
+        {
+            return new { ok = false, error = $"Invalid JSON: {ex.Message}" };
+        }
+
+        var deckId = json.Value<string>("deckId");
+        var deckName = json.Value<string>("deckName");
+        var mode = ParseGameMode(json.Value<string>("gameMode"));
+        var gameplayTypeStr = json.Value<string>("gameplayType");
+        var gameplayType = GameplayType.Ranked;
+        if (!string.IsNullOrWhiteSpace(gameplayTypeStr))
+        {
+            if (!Enum.TryParse<GameplayType>(gameplayTypeStr, true, out var parsedGt) ||
+                (parsedGt != GameplayType.Ranked && parsedGt != GameplayType.Casual))
+            {
+                return new { ok = false, error = $"Invalid gameplayType '{gameplayTypeStr}'. Supported: Ranked, Casual." };
+            }
+            gameplayType = parsedGt;
+        }
+
+        var tcs = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        UnityMainThreadDispatcher.Instance().Enqueue(() =>
+        {
+            try
+            {
+                if (BoardSerializer.SafeGetMatchManager()?.currentMatch is not null)
+                {
+                    tcs.TrySetResult(new { ok = false, error = "Already in an active match." });
+                    return;
+                }
+
+                if (NetworkMatchController.inMatchQueue)
+                {
+                    tcs.TrySetResult(new { ok = false, error = "Already in matchmaking queue." });
+                    return;
+                }
+
+                if (!BoardSerializer.IsLobbyReady())
+                {
+                    tcs.TrySetResult(new
+                    {
+                        ok = false,
+                        error = $"Client lobby is not ready yet (scene={BoardSerializer.GetActiveSceneName()}). Wait until GET /health reports inLobby=true."
+                    });
+                    return;
+                }
+
+                var inv = PlayerInventoryManager.instance;
+                if (inv is null)
+                {
+                    tcs.TrySetResult(new { ok = false, error = "PlayerInventoryManager is not available." });
+                    return;
+                }
+
+                var rawDecks = new Dictionary<string, DeckInfo>();
+                inv.GetCachedDecks(ref rawDecks);
+                var decks = rawDecks ?? new Dictionary<string, DeckInfo>();
+
+                DeckInfo? userDeck = null;
+                if (!string.IsNullOrWhiteSpace(deckId) || !string.IsNullOrWhiteSpace(deckName))
+                {
+                    if (!TryFindDeck(decks, deckId, deckName, out userDeck) || userDeck is null)
+                    {
+                        tcs.TrySetResult(new { ok = false, error = "Requested deck not found." });
+                        return;
+                    }
+                }
+                else if (!inv.TryGetActiveDeck(mode, out userDeck) || userDeck is null)
+                {
+                    tcs.TrySetResult(new { ok = false, error = $"No active deck set for {mode}, and no deckId/deckName was provided." });
+                    return;
+                }
+
+                bool isValidForMode = mode switch
+                {
+                    GameMode.Standard => userDeck.valid,
+                    GameMode.Expanded => userDeck.validExpanded,
+                    _ => true
+                };
+                if (!isValidForMode)
+                {
+                    tcs.TrySetResult(new { ok = false, error = $"Deck '{userDeck.deckName}' is not valid for {mode}." });
+                    return;
+                }
+
+                inv.SetActiveDeck(mode, userDeck.id, success =>
+                {
+                    try
+                    {
+                        if (!success)
+                        {
+                            tcs.TrySetResult(new { ok = false, error = $"SetActiveDeck failed for '{userDeck.deckName}'." });
+                            return;
+                        }
+
+                        IMatchmakingOverlay? overlay = null;
+                        try
+                        {
+                            var hrc = UnityEngine.Object.FindFirstObjectByType<HUBRankedController>();
+                            if (hrc is not null)
+                            {
+                                overlay = HarmonyLib.AccessTools.Field(typeof(HUBRankedController), "matchmakingOverlay")?.GetValue(hrc) as IMatchmakingOverlay;
+                            }
+                        }
+                        catch
+                        {
+                            // overlay is optional
+                        }
+
+                        var errorContext = new NetworkMatchController.MatchmakeErrorContext { GameMode = mode };
+
+                        void OnMatchCreated(PlayerDetails[] players)
+                        {
+                            try
+                            {
+                                NetworkMatchController.StartVersusScene(players);
+                            }
+                            catch (Exception ex)
+                            {
+                                Metadata.Log.Error($"StartVersusScene failed: {ex.Message}");
+                            }
+                        }
+
+                        void OnJoinError(NetworkMatchController.MatchmakeErrorContext ctx, SharedLogicUtils.DataTypes.ErrorResponse err)
+                        {
+                            Metadata.Log.Error($"Matchmaking error: {err}");
+                            tcs.TrySetResult(new { ok = false, error = $"Matchmaking failed: {err?.ToString() ?? ctx.GameMode.ToString()}" });
+                        }
+
+                        NetworkMatchController.JoinMatchMaking(
+                            userDeck,
+                            gameplayType,
+                            mode,
+                            string.Empty,
+                            OnMatchCreated,
+                            errorContext,
+                            overlay,
+                            OnJoinError,
+                            null);
+
+                        tcs.TrySetResult(new
+                        {
+                            ok = true,
+                            queued = true,
+                            inMatchQueue = NetworkMatchController.inMatchQueue,
+                            deckId = userDeck.id,
+                            deckName = userDeck.deckName,
+                            gameMode = mode.ToString(),
+                            gameplayType = gameplayType.ToString(),
+                            message = "Queued for match; call ptcg_live_wait_for_turn to wait for match start."
+                        });
+                    }
+                    catch (Exception ex)
+                    {
+                        tcs.TrySetResult(new { ok = false, error = ex.Message });
+                    }
+                });
+            }
+            catch (Exception ex)
+            {
+                tcs.TrySetResult(new { ok = false, error = ex.Message });
+            }
+        });
+
+        if (!tcs.Task.Wait(TimeSpan.FromSeconds(8)))
+        {
+            return new { ok = false, error = "Timed out waiting to enter matchmaking queue." };
+        }
+
+        return tcs.Task.GetAwaiter().GetResult();
+    }
+
     private static object SerializeDeck(DeckInfo d, string? activeStandardId, string? activeExpandedId, bool includeCards)
     {
         if (includeCards)
