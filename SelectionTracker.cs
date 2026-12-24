@@ -8,6 +8,7 @@ internal static class SelectionTracker
     private static readonly object Sync = new();
     private static InputRequestOperation? _current;
     private static object? _activeMulliganController;
+    private static int _mulliganSeq;
     private static FieldInfo? _mulliganModeField;
     private static MethodInfo? _mulliganCloseMethod;
     private static FieldInfo? _mmMulliganOverlayField;
@@ -28,6 +29,9 @@ internal static class SelectionTracker
             }
         }
     }
+
+    public static string MulliganSelectionId =>
+        $"mulligan-confirm-{Volatile.Read(ref _mulliganSeq)}-{ActiveMulliganMode}";
 
     public static string ActiveMulliganMode
     {
@@ -150,6 +154,7 @@ internal static class SelectionTracker
 
     private static void OnShowMulligansPrefix(object __instance)
     {
+        Interlocked.Increment(ref _mulliganSeq);
         lock (Sync)
         {
             _activeMulliganController = __instance;

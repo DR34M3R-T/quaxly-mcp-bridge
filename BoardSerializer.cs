@@ -78,7 +78,7 @@ internal static class BoardSerializer
         var activeOp = SelectionTracker.Current;
         var activeSelection = GameReflect.GetSelectionRequest(activeOp);
         bool hasSelection = activeSelection is not null || SelectionTracker.IsMulliganOpen;
-        string? selectionId = activeSelection?.selectionID ?? (SelectionTracker.IsMulliganOpen ? "mulligan-confirm" : null);
+        string? selectionId = activeSelection?.selectionID ?? (SelectionTracker.IsMulliganOpen ? SelectionTracker.MulliganSelectionId : null);
         bool setupReady = mm.IsSetupPhase && !match.canEndTurn && GameReflect.IsEndTurnPressed(mm);
 
         return new
@@ -198,7 +198,7 @@ internal static class BoardSerializer
 
     public static object SerializeMulliganConfirm() => new
     {
-        selectionId = "mulligan-confirm",
+        selectionId = SelectionTracker.MulliganSelectionId,
         originCardEntityId = (string?)null,
         originCard = (string?)null,
         originActionRefId = (string?)null,
