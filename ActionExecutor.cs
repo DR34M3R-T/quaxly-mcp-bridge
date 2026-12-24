@@ -386,6 +386,8 @@ internal static class ActionExecutor
         var shortEnt = ShortIdRegistry.ToEntityShortId(matchId, req.entityId);
         var shortTgt = ShortIdRegistry.ToEntityShortId(matchId, req.targetEntityId);
         var shortAct = ShortIdRegistry.ToActionShortId(matchId, req.actionGuid);
+        var accountId = GameReflect.GetMatchAccountId(match);
+        var playerNum = match.isPlayer1 ? 1 : 2;
 
         switch (req.type.ToLowerInvariant())
         {
@@ -394,38 +396,52 @@ internal static class ActionExecutor
                     return new { ok = false, error = "place requires entityId and targetPos" };
                 if (!Enum.TryParse<BoardPos>(req.targetPos, true, out var pos))
                     return new { ok = false, error = $"Invalid targetPos: {req.targetPos}" };
+                if (!TryCan(() => MatchUserOperations.CanPlaceCard(req.entityId, pos, matchId, accountId, default)))
+                    return new { ok = false, error = $"Illegal action: cannot place {shortEnt} to {pos}." };
                 MatchUserOperations.PlaceCard(req.entityId, pos, matchId);
                 return new { ok = true, executed = $"place {shortEnt}->{pos}" };
 
             case "attach":
                 if (string.IsNullOrEmpty(req.entityId) || string.IsNullOrEmpty(req.targetEntityId))
                     return new { ok = false, error = "attach requires entityId and targetEntityId" };
+                if (!TryCan(() => MatchUserOperations.CanAttachCard(req.entityId, req.targetEntityId, matchId, accountId, default)))
+                    return new { ok = false, error = $"Illegal action: cannot attach {shortEnt} to {shortTgt} (note: evolving changes a Pokemon's entityId to the evolution card's entityId)." };
                 MatchUserOperations.AttachCard(req.entityId, req.targetEntityId, matchId);
                 return new { ok = true, executed = $"attach {shortEnt}->{shortTgt}" };
 
             case "evolve":
                 if (string.IsNullOrEmpty(req.entityId) || string.IsNullOrEmpty(req.targetEntityId))
                     return new { ok = false, error = "evolve requires entityId and targetEntityId" };
+                if (!TryCan(() => MatchUserOperations.CanEvolveCard(req.entityId, req.targetEntityId, matchId, accountId, default)))
+                    return new { ok = false, error = $"Illegal action: cannot evolve {shortTgt} with {shortEnt}." };
                 MatchUserOperations.EvolveCard(req.entityId, req.targetEntityId, matchId);
                 return new { ok = true, executed = $"evolve {shortEnt}->{shortTgt}" };
 
             case "use":
                 if (string.IsNullOrEmpty(req.entityId) || string.IsNullOrEmpty(req.actionGuid))
                     return new { ok = false, error = "use requires entityId and actionGuid" };
+                if (!TryCan(() => MatchUserOperations.CanUseCard(req.entityId, req.actionGuid, matchId, accountId, playerNum, default)))
+                    return new { ok = false, error = $"Illegal action: cannot use {shortEnt} ({shortAct})." };
                 MatchUserOperations.UseCard(req.entityId, req.actionGuid, matchId);
                 return new { ok = true, executed = $"use {shortEnt} ({shortAct})" };
 
             case "attack":
                 if (string.IsNullOrEmpty(req.entityId) || string.IsNullOrEmpty(req.actionGuid))
                     return new { ok = false, error = "attack requires entityId and actionGuid" };
+                if (!TryCan(() => MatchUserOperations.CanUseCard(req.entityId, req.actionGuid, matchId, accountId, playerNum, default)))
+                    return new { ok = false, error = $"Illegal action: cannot attack with {shortEnt} ({shortAct})." };
                 MatchUserOperations.AttackCard(req.entityId, req.actionGuid, matchId);
                 return new { ok = true, executed = $"attack {shortEnt} ({shortAct})" };
 
             case "retreat":
+                if (!match.canRetreat)
+                    return new { ok = false, error = "Illegal action: cannot retreat right now." };
                 MatchUserOperations.Retreat(matchId);
                 return new { ok = true, executed = "Retreat" };
 
             case "endturn":
+                if (!(TryCan(() => MatchUserOperations.CanEndTurn(match, accountId, playerNum, default)) || match.canEndTurn))
+                    return new { ok = false, error = "Illegal action: cannot end turn right now." };
                 MatchUserOperations.EndTurn(matchId, false);
                 return new { ok = true, executed = "EndTurn" };
 
