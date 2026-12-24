@@ -1,0 +1,64 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <AssemblyName>Quaxly.McpBridge</AssemblyName>
+    <RootNamespace>Quaxly.McpBridge</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <HostDir Condition="'$(HostDir)' == ''">..\Quaxly.DesktopHost\bin\Release\netstandard2.1</HostDir>
+    <ManagedDir Condition="'$(ManagedDir)' == ''">C:\Program Files (x86)\Pokemon Trading Card Game Live\Pokemon TCG Live_Data\Managed</ManagedDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="Quaxly.PatchRuntime">
+      <HintPath>$(HostDir)\Quaxly.PatchRuntime.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="0Harmony">
+      <HintPath>$(HostDir)\0Harmony.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.CoreModule">
+      <HintPath>$(ManagedDir)\UnityEngine.CoreModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="TPCI.Shared.Singletons">
+      <HintPath>$(ManagedDir)\TPCI.Shared.Singletons.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="TPCI.RainierClient.Managers.GameManager.UnityMainThreadDispatcher">
+      <HintPath>$(ManagedDir)\TPCI.RainierClient.Managers.GameManager.UnityMainThreadDispatcher.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="MatchLogic">
+      <HintPath>$(ManagedDir)\MatchLogic.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="RainierClientSDK">
+      <HintPath>$(ManagedDir)\RainierClientSDK.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="ClientNetworking">
+      <HintPath>$(ManagedDir)\ClientNetworking.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="SharedLogicUtils">
+      <HintPath>$(ManagedDir)\SharedLogicUtils.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="TPCI.RainierClient">
+      <HintPath>$(ManagedDir)\TPCI.RainierClient.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Newtonsoft.Json">
+      <HintPath>$(ManagedDir)\Newtonsoft.Json.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="CardDatabase.DataAccess">
+      <HintPath>$(ManagedDir)\CardDatabase.DataAccess.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+</Project>

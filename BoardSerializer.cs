@@ -1,0 +1,886 @@
+using MatchLogic;
+using RainierClientSDK;
+
+namespace Quaxly.McpBridge;
+
+internal static class BoardSerializer
+{
+    public static bool IsLobbyReady()
+    {
+        try
+        {
+            var mm = SafeGetMatchManager();
+            if (mm?.currentMatch is not null) return false;
+            return GameManager.instance?.initializedManagers == true &&
+                   MainMenuSingleton.Instance is not null &&
+                   MainMenuSingleton.CurrentOpenScreen is not null;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static string GetActiveSceneName()
+    {
+        try
+        {
+            return UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
+        }
+        catch
+        {
+            return string.Empty;
+        }
+    }
+
+    public static object BuildHealthPayload()
+    {
+        var mm = SafeGetMatchManager();
+        var match = mm?.currentMatch;
+        var board = GameReflect.GetBoardState(match);
+        bool inMatch = mm is not null && match is not null && board is not null;
+        return new
+        {
+            ok = true,
+            plugin = Metadata.PluginId,
+            version = Metadata.PluginVersion,
+            sceneName = GetActiveSceneName(),
+            inLobby = !inMatch && IsLobbyReady(),
+            inMatch,
+            matchId = match?.matchID
+        };
+    }
+
+    public static object BuildPollPayload()
+    {
+        var mm = SafeGetMatchManager();
+        var match = mm?.currentMatch;
+        var board = GameReflect.GetBoardState(match);
+        if (mm is null || match is null || board is null)
+        {
+            return new { inMatch = false };
+        }
+
+        var activeOp = SelectionTracker.Current;
+        var activeSelection = GameReflect.GetSelectionRequest(activeOp);
+        bool hasSelection = activeSelection is not null || SelectionTracker.IsMulliganOpen;
+        string? selectionId = activeSelection?.selectionID ?? (SelectionTracker.IsMulliganOpen ? "mulligan-confirm" : null);
+
+        return new
+        {
+            inMatch = true,
+            matchId = match.matchID,
+            gameOver = match.gameOver || board.isGameOver,
+            isMyTurn = mm.IsMyTurn,
+            isSetupPhase = mm.IsSetupPhase,
+            canPerformNewActions = mm.CanPerformNewActions,
+            isOperationProcessing = mm.IsOperationProcessing,
+            canEndTurn = match.canEndTurn,
+            turnNumber = BattleLogTracker.CurrentTurn,
+            latestEventSeq = BattleLogTracker.LatestSeq,
+            hasSelection,
+            selectionId
+        };
+    }
+
+    public static object BuildStatePayload(int? sinceEventSeq = null, bool includeSelfEvents = false)
+    {
+        var mm = SafeGetMatchManager();
+        var match = mm?.currentMatch;
+        var board = GameReflect.GetBoardState(match);
+        if (mm is null || match is null || board is null)
+        {
+            return new { inMatch = false };
+        }
+
+        var stateInfo = new StateInformation();
+        var isP1 = match.isPlayer1;
+        var selfActive = isP1 ? board.p1Active : board.p2Active;
+        var oppActive = isP1 ? board.p2Active : board.p1Active;
+        var selfBench = isP1 ? board.p1Bench : board.p2Bench;
+        var oppBench = isP1 ? board.p2Bench : board.p1Bench;
+        var selfHand = isP1 ? board.p1Hand : board.p2Hand;
+        var oppHand = isP1 ? board.p2Hand : board.p1Hand;
+        var selfDeck = isP1 ? board.p1Deck : board.p2Deck;
+        var oppDeck = isP1 ? board.p2Deck : board.p1Deck;
+        var selfDiscard = isP1 ? board.p1Discard : board.p2Discard;
+        var oppDiscard = isP1 ? board.p2Discard : board.p1Discard;
+        var selfLost = isP1 ? board.p1LostZone : board.p2LostZone;
+        var oppLost = isP1 ? board.p2LostZone : board.p1LostZone;
+        var selfPrizes = isP1 ? board.p1Prize : board.p2Prize;
+        var oppPrizes = isP1 ? board.p2Prize : board.p1Prize;
+
+        var selfPlayerEntity = isP1 ? board.player1 : board.player2;
+        var oppPlayerEntity = isP1 ? board.player2 : board.player1;
+
+        var activeOp = SelectionTracker.Current;
+        var activeSelection = GameReflect.GetSelectionRequest(activeOp);
+        var matchId = match.matchID;
+
+        List<string>? compactEvents = sinceEventSeq.HasValue
+            ? BattleLogTracker.GetCompactEventsSince(sinceEventSeq.Value, includeSelfEvents)
+            : null;
+
+        var selfEffects = SerializeEntityEffects(board, selfPlayerEntity, stateInfo);
+        var oppEffects = SerializeEntityEffects(board, oppPlayerEntity, stateInfo);
+
+        var benchLimitSelf = match.myPlayerInfo?.benchLimit ?? 5;
+        var supporterLimit = match.myPlayerInfo?.supporterLimit ?? 1;
+        var energyLimit = match.myPlayerInfo?.energyLimit ?? 1;
+        var benchLimitOpp = match.opPlayerInfo?.benchLimit ?? 5;
+        var selfBenchList = (selfBench ?? new List<CardEntity>()).Select(p => SerializePokemon(p, board, stateInfo, matchId, true)).ToList();
+        var oppBenchList = (oppBench ?? new List<CardEntity>()).Select(p => SerializePokemon(p, board, stateInfo, matchId, false)).ToList();
+        bool isOver = match.gameOver || board.isGameOver;
+
+        return new
+        {
+            inMatch = true,
+            matchId,
+            isMyTurn = mm.IsMyTurn,
+            isSetupPhase = mm.IsSetupPhase ? (bool?)true : null,
+            turnNumber = BattleLogTracker.CurrentTurn,
+            latestEventSeq = BattleLogTracker.LatestSeq,
+            newEvents = compactEvents,
+            gameOver = isOver ? (bool?)true : null,
+            winner = isOver ? (int?)match.winner : null,
+            stadium = board.stadium is not null ? SerializeCardBrief(board.stadium, matchId) : null,
+            self = new
+            {
+                benchLimit = benchLimitSelf != 5 ? (int?)benchLimitSelf : null,
+                supporterLimit = supporterLimit != 1 ? (int?)supporterLimit : null,
+                energyLimit = energyLimit != 1 ? (int?)energyLimit : null,
+                playerEffects = selfEffects.Count > 0 ? selfEffects : null,
+                active = selfActive is not null ? SerializePokemon(selfActive, board, stateInfo, matchId, true) : null,
+                bench = selfBenchList.Count > 0 ? selfBenchList : null,
+                hand = (selfHand ?? new List<CardEntity>()).Select(c => SerializeCardDetailed(c, matchId)).ToList(),
+                deckCount = selfDeck?.Count ?? 0,
+                prizesRemaining = selfPrizes?.Count ?? 0,
+                discard = AggregateCardCounts(selfDiscard),
+                lostZone = AggregateCardCounts(selfLost)
+            },
+            opponent = new
+            {
+                benchLimit = benchLimitOpp != 5 ? (int?)benchLimitOpp : null,
+                playerEffects = oppEffects.Count > 0 ? oppEffects : null,
+                active = oppActive is not null ? SerializePokemon(oppActive, board, stateInfo, matchId, false) : null,
+                bench = oppBenchList.Count > 0 ? oppBenchList : null,
+                handCount = oppHand?.Count ?? 0,
+                deckCount = oppDeck?.Count ?? 0,
+                prizesRemaining = oppPrizes?.Count ?? 0,
+                discard = AggregateCardCounts(oppDiscard),
+                lostZone = AggregateCardCounts(oppLost)
+            },
+            pendingSelection = activeSelection is not null
+                ? SerializeSelection(activeSelection, board, activeOp, matchId)
+                : (SelectionTracker.IsMulliganOpen ? SerializeMulliganConfirm() : null)
+        };
+    }
+
+    public static object SerializeMulliganConfirm() => new
+    {
+        selectionId = "mulligan-confirm",
+        originCardEntityId = (string?)null,
+        originCard = (string?)null,
+        originActionRefId = (string?)null,
+        selectionTime = 30,
+        details = new
+        {
+            kind = "MulliganConfirm",
+            mode = SelectionTracker.ActiveMulliganMode,
+            options = new[] { new { index = 0, text = "Done" } }
+        }
+    };
+
+    public static object? SerializeSelection(PlayerSelection sel, MatchBoard board, InputRequestOperation? activeOp = null, string? matchId = null)
+    {
+        var vs = sel.variableSelection;
+        if (vs is null) return null;
+
+        var originCard = board.GetEntityByID(sel.originCardEntityID) is CardEntity originCe
+            ? originCe.cardName
+            : null;
+
+        object details = vs switch
+        {
+            TextSelection ts => new
+            {
+                kind = "TextSelection",
+                originCard,
+                selectionType = ts.selectionType.ToString(),
+                options = ts.options.Select((opt, idx) => new { index = idx, text = opt }).ToList()
+            },
+            ActionSelection act => new
+            {
+                kind = "ActionSelection",
+                originCard,
+                options = act.options.Select((opt, idx) =>
+                {
+                    var action = board.GetActionByGUID(opt.actionGUID);
+                    return new
+                    {
+                        index = idx,
+                        actionGuid = ShortIdRegistry.ToActionShortId(matchId, opt.actionGUID),
+                        actionName = action?.actionName ?? opt.actionGUID,
+                        parentEntityId = ShortIdRegistry.ToEntityShortId(matchId, opt.parentEntityID),
+                        isSelectable = opt.isSelectable
+                    };
+                }).ToList()
+            },
+            EntitySelection es => SerializeEntitySelection(activeOp, es, board, originCard, matchId),
+            ReparentSelection rs => new
+            {
+                kind = "ReparentSelection",
+                originCard,
+                minReparented = rs.minReparentedOptions,
+                maxReparented = rs.maxReparentedOptions,
+                maxTargets = rs.maxTargets,
+                maxRecvPerTarget = rs.maxRecvPerTarget,
+                attachType = rs.attachType.ToString(),
+                fromParents = rs.fromParents.Count > 0 ? rs.fromParents.Select(id => DescribeEntity(board, id, matchId)).ToList() : null,
+                toParents = rs.toParents.Select(id => DescribeEntity(board, id, matchId)).ToList(),
+                reparentOptions = rs.reparentOptions.Select((o, i) =>
+                {
+                    var resolvedName = ResolveSelectionCardInfo(board, activeOp, null, null, o.entityID)?.CardName;
+                    var fallbackName = (board.GetEntityByID(o.entityID) as CardEntity)?.cardName;
+                    var cardName = !string.IsNullOrWhiteSpace(resolvedName)
+                        ? resolvedName
+                        : (!string.IsNullOrWhiteSpace(fallbackName) ? fallbackName : ShortIdRegistry.ToEntityShortId(matchId, o.entityID));
+                    return new
+                    {
+                        index = i,
+                        entityId = ShortIdRegistry.ToEntityShortId(matchId, o.entityID),
+                        cardName,
+                        prevPos = o.prevPos.ToString()
+                    };
+                }).ToList()
+            },
+            DamageSelection ds => new
+            {
+                kind = "DamageSelection",
+                originCard,
+                minSourceSelectionCount = ds.minSourceSelectionCount,
+                maxSourceSelectionCount = ds.maxSourceSelectionCount,
+                minTargetSelectionCount = ds.minTargetSelectionCount,
+                maxTargetSelectionCount = ds.maxTargetSelectionCount,
+                minMovableDamageTotal = ds.minMovableDamageTotal,
+                maxMovableDamageTotal = ds.maxMovableDamageTotal,
+                minSendDamageSingle = ds.minSendDamageSingle,
+                maxSendDamageSingle = ds.maxSendDamageSingle,
+                minRecvDamageSingle = ds.minRecvDamageSingle,
+                maxRecvDamageSingle = ds.maxRecvDamageSingle,
+                minDamageIncrement = ds.minDamageIncrement,
+                maxDamageIncrement = ds.maxDamageIncrement,
+                fromEntities = ds.fromDamageSelections.Select(f => DescribeEntity(board, f.entityID, matchId)).ToList(),
+                toEntities = ds.toDamageSelections.Select(t => DescribeEntity(board, t.entityID, matchId)).ToList(),
+                targets = ds.finalDamageSelections.Select(f => new
+                {
+                    entityId = ShortIdRegistry.ToEntityShortId(matchId, f.entityID),
+                    cardName = (board.GetEntityByID(f.entityID) as CardEntity)?.cardName,
+                    currentDamageCounters = f.currentDamageCounters
+                }).ToList()
+            },
+            _ => new { kind = vs.GetType().Name, originCard }
+        };
+
+        return new
+        {
+            selectionId = sel.selectionID,
+            originCard,
+            selectionTime = sel.selectionTime,
+            details
+        };
+    }
+
+    private static object SerializeEntitySelection(InputRequestOperation? activeOp, EntitySelection es, MatchBoard board, string? originCard, string? matchId)
+    {
+        bool revealOnly = es.totalMaxAmount == 0;
+
+        if (revealOnly)
+        {
+            var revealedCards = (es.allOptions ?? new List<CardAddress>())
+                .Select(o => DescribeSelectionAddress(board, activeOp, es, o, o.entityID, matchId))
+                .ToList();
+
+            return new
+            {
+                kind = "EntitySelection",
+                originCard,
+                revealOnly = true,
+                totalMinAmount = es.totalMinAmount,
+                totalMaxAmount = es.totalMaxAmount,
+                revealedCards
+            };
+        }
+
+        var allValidIds = new HashSet<string>(StringComparer.Ordinal);
+        var availableGroups = new List<object>();
+
+        for (int gi = 0; gi < es.selectionGroups.Count; gi++)
+        {
+            var g = es.selectionGroups[gi];
+            var tagsInGroup = new HashSet<string>(StringComparer.Ordinal);
+            var cards = new List<object>();
+
+            // Collapse non-board cards (Deck/Hand/Discard/Prize/LostZone) by (logicSourceID, pos)
+            var collapsedOrder = new List<(string key, string cardName, string cardSourceId, string pos, string tag, List<string> entityIds)>();
+            var collapsedMap = new Dictionary<string, int>(StringComparer.Ordinal);
+
+            foreach (var opt in g.validOptions)
+            {
+                allValidIds.Add(opt.entityID);
+                var shortEntityId = ShortIdRegistry.ToEntityShortId(matchId, opt.entityID);
+                var info = ResolveSelectionCardInfo(board, activeOp, es, opt.cardAddress, opt.entityID);
+                if (info is null)
+                {
+                    var ent = board.GetEntityByID(opt.entityID);
+                    cards.Add(new { entityId = shortEntityId, type = ent?.GetType().Name ?? "Unknown" });
+                    continue;
+                }
+
+                tagsInGroup.Add(info.Tag);
+
+                var isBoardPokemon =
+                    info.Pos == nameof(BoardPos.Player1Active) || info.Pos == nameof(BoardPos.Player2Active) ||
+                    info.Pos == nameof(BoardPos.Player1Bench) || info.Pos == nameof(BoardPos.Player2Bench);
+
+                if (isBoardPokemon && info.Entity is not null)
+                {
+                    var dmg = info.Entity.damageCounters * 10;
+                    cards.Add(new
+                    {
+                        entityId = shortEntityId,
+                        cardSourceId = info.CardSourceId,
+                        cardName = info.CardName,
+                        pos = info.Pos,
+                        tag = info.Tag,
+                        hp = info.Entity.cardSource?.hp ?? 0,
+                        damage = dmg > 0 ? (int?)dmg : null
+                    });
+                }
+                else
+                {
+                    var key = $"{info.LogicId}|{info.Pos}";
+                    if (collapsedMap.TryGetValue(key, out var idx))
+                    {
+                        collapsedOrder[idx].entityIds.Add(shortEntityId);
+                    }
+                    else
+                    {
+                        collapsedMap[key] = collapsedOrder.Count;
+                        collapsedOrder.Add((key, info.CardName, info.CardSourceId, info.Pos, info.Tag, new List<string> { shortEntityId }));
+                    }
+                }
+            }
+
+            foreach (var item in collapsedOrder)
+            {
+                cards.Add(new
+                {
+                    cardName = item.cardName,
+                    cardSourceId = item.cardSourceId,
+                    pos = item.pos,
+                    tag = item.tag,
+                    count = item.entityIds.Count,
+                    entityIds = item.entityIds
+                });
+            }
+
+            object? groupTag = tagsInGroup.Count switch
+            {
+                0 => null,
+                1 => tagsInGroup.First(),
+                _ => tagsInGroup.ToList()
+            };
+
+            availableGroups.Add(new
+            {
+                groupIndex = gi,
+                groupTag,
+                minAmount = g.minAmount,
+                maxAmount = g.maxAmount,
+                availableTotal = g.validOptions.Count,
+                cards
+            });
+        }
+
+        // Build unavailable aligned object: { unavailableTotal, cards }
+        var unavailOrder = new List<(string cardName, string cardSourceId, int count)>();
+        var unavailMap = new Dictionary<string, int>(StringComparer.Ordinal);
+        int unavailTotal = 0;
+
+        foreach (var opt in es.allOptions ?? new List<CardAddress>())
+        {
+            if (allValidIds.Contains(opt.entityID)) continue;
+            unavailTotal++;
+
+            var info = ResolveSelectionCardInfo(board, activeOp, es, opt, opt.entityID);
+            if (info is not null)
+            {
+                if (unavailMap.TryGetValue(info.LogicId, out var idx))
+                {
+                    var cur = unavailOrder[idx];
+                    unavailOrder[idx] = (cur.cardName, cur.cardSourceId, cur.count + 1);
+                }
+                else
+                {
+                    unavailMap[info.LogicId] = unavailOrder.Count;
+                    unavailOrder.Add((info.CardName, info.CardSourceId, 1));
+                }
+            }
+        }
+
+        var unavailCards = unavailOrder
+            .Select(x => new { cardName = x.cardName, count = x.count })
+            .ToList();
+
+        return new
+        {
+            kind = "EntitySelection",
+            originCard,
+            totalMinAmount = es.totalMinAmount,
+            totalMaxAmount = es.totalMaxAmount,
+            available = availableGroups,
+            unavailable = unavailTotal > 0 ? new
+            {
+                unavailableTotal = unavailTotal,
+                cards = unavailCards
+            } : null
+        };
+    }
+
+    private sealed class ResolvedCardInfo
+    {
+        public CardEntity? Entity { get; set; }
+        public string CardName { get; set; } = string.Empty;
+        public string CardSourceId { get; set; } = string.Empty;
+        public string LogicId { get; set; } = string.Empty;
+        public string Pos { get; set; } = "Unknown";
+        public string Tag { get; set; } = "Card";
+    }
+
+    private static object DescribeSelectionAddress(MatchBoard board, InputRequestOperation? activeOp, EntitySelection? es, CardAddress? addr, string entityId, string? matchId)
+    {
+        var shortId = ShortIdRegistry.ToEntityShortId(matchId, entityId);
+        var info = ResolveSelectionCardInfo(board, activeOp, es, addr, entityId);
+        if (info is not null)
+        {
+            return new
+            {
+                entityId = shortId,
+                cardSourceId = info.CardSourceId,
+                cardName = info.CardName,
+                pos = info.Pos,
+                tag = info.Tag
+            };
+        }
+        var ent = board.GetEntityByID(entityId);
+        return new { entityId = shortId, type = ent?.GetType().Name ?? "Unknown" };
+    }
+
+    private static bool IsNonPrivateCard(CardEntity? ce) =>
+        ce is not null &&
+        !string.Equals(ce.entityID, "PRIVATE", StringComparison.Ordinal) &&
+        !string.IsNullOrEmpty(ce.cardSourceID);
+
+    private static ResolvedCardInfo? ResolveSelectionCardInfo(
+        MatchBoard board,
+        InputRequestOperation? activeOp,
+        EntitySelection? es,
+        CardAddress? addr,
+        string entityId)
+    {
+        CardEntity? found = null;
+
+        if (!string.IsNullOrEmpty(entityId) && board.GetEntityByID(entityId) is CardEntity ce1 && IsNonPrivateCard(ce1))
+        {
+            found = ce1;
+        }
+
+        if (found is null && !string.IsNullOrEmpty(entityId))
+        {
+            var updated = GameReflect.GetOperation(activeOp)?.updatedEntities;
+            if (updated is not null)
+            {
+                foreach (var ent in updated)
+                {
+                    if (ent is CardEntity ceUpd && string.Equals(ceUpd.entityID, entityId, StringComparison.Ordinal) && IsNonPrivateCard(ceUpd))
+                    {
+                        found = ceUpd;
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (found is null && es?.allValidEntities is not null && !string.IsNullOrEmpty(entityId))
+        {
+            foreach (var ent in es.allValidEntities)
+            {
+                if (ent is CardEntity ce2 && string.Equals(ce2.entityID, entityId, StringComparison.Ordinal) && IsNonPrivateCard(ce2))
+                {
+                    found = ce2;
+                    break;
+                }
+            }
+        }
+
+        if (found is null && !string.IsNullOrEmpty(entityId))
+        {
+            List<CardEntity>?[] zoneLists =
+            {
+                board.p1Deck, board.p2Deck,
+                board.p1Hand, board.p2Hand,
+                board.p1Discard, board.p2Discard,
+                board.p1Prize, board.p2Prize,
+                board.p1LostZone, board.p2LostZone
+            };
+
+            foreach (var zl in zoneLists)
+            {
+                if (zl is null) continue;
+                foreach (var c in zl)
+                {
+                    if (string.Equals(c.entityID, entityId, StringComparison.Ordinal) && IsNonPrivateCard(c))
+                    {
+                        found = c;
+                        break;
+                    }
+                }
+                if (found is not null) break;
+            }
+        }
+
+        if (found is null && addr is not null)
+        {
+            var zoneList = addr.pos switch
+            {
+                BoardPos.Player1Deck => board.p1Deck,
+                BoardPos.Player2Deck => board.p2Deck,
+                BoardPos.Player1Hand => board.p1Hand,
+                BoardPos.Player2Hand => board.p2Hand,
+                BoardPos.Player1Discard => board.p1Discard,
+                BoardPos.Player2Discard => board.p2Discard,
+                BoardPos.Player1Prize => board.p1Prize,
+                BoardPos.Player2Prize => board.p2Prize,
+                BoardPos.Player1LostZone => board.p1LostZone,
+                BoardPos.Player2LostZone => board.p2LostZone,
+                _ => null
+            };
+            if (zoneList is not null && addr.index >= 0 && addr.index < zoneList.Count)
+            {
+                var cand = zoneList[addr.index];
+                if (IsNonPrivateCard(cand))
+                {
+                    found = cand;
+                }
+            }
+        }
+
+        if (found is not null)
+        {
+            var logicId = found.cardSource?.logicSourceID;
+            if (string.IsNullOrWhiteSpace(logicId)) logicId = found.cardSourceID;
+            return new ResolvedCardInfo
+            {
+                Entity = found,
+                CardName = found.cardName ?? string.Empty,
+                CardSourceId = found.cardSourceID ?? string.Empty,
+                LogicId = logicId ?? string.Empty,
+                Pos = addr is not null && addr.pos != BoardPos.NONE ? addr.pos.ToString() : found.currentGamePos.ToString(),
+                Tag = CardInfoService.GetCardTag(found)
+            };
+        }
+
+        // Fallback via MatchManager knownCards / TryGetCardIDFromEntityID
+        try
+        {
+            var mm = SafeGetMatchManager();
+            if (mm is not null && !string.IsNullOrEmpty(entityId))
+            {
+                string cid = string.Empty;
+                string cname = string.Empty;
+                bool hasId = mm.TryGetCardIDFromEntityID(entityId, out cid);
+                bool hasName = mm.TryGetCardNameFromEntityID(entityId, out cname, false);
+
+                if (hasId || hasName)
+                {
+                    if (string.IsNullOrWhiteSpace(cname) && !string.IsNullOrWhiteSpace(cid))
+                    {
+                        cname = CardInfoService.GetCardNameBySourceId(cid);
+                    }
+                    var tag = !string.IsNullOrWhiteSpace(cid) ? CardInfoService.GetCardTagBySourceId(cid) : "Card";
+                    return new ResolvedCardInfo
+                    {
+                        Entity = null,
+                        CardName = cname ?? string.Empty,
+                        CardSourceId = cid ?? string.Empty,
+                        LogicId = !string.IsNullOrWhiteSpace(cid) ? cid : entityId,
+                        Pos = addr is not null ? addr.pos.ToString() : "Unknown",
+                        Tag = tag
+                    };
+                }
+            }
+        }
+        catch
+        {
+            // ignore MatchManager fallback errors
+        }
+
+        return null;
+    }
+
+    private static object DescribeEntityCompact(MatchBoard board, string entityId)
+    {
+        var ent = board.GetEntityByID(entityId);
+        if (ent is CardEntity ce)
+        {
+            return new
+            {
+                entityId = ce.entityID,
+                cardSourceId = ce.cardSourceID,
+                cardName = ce.cardName,
+                pos = ce.currentGamePos.ToString(),
+                tag = CardInfoService.GetCardTag(ce)
+            };
+        }
+        return new { entityId, type = ent?.GetType().Name ?? "Unknown" };
+    }
+
+    private static object DescribeEntity(MatchBoard board, string entityId, string? matchId)
+    {
+        var shortId = ShortIdRegistry.ToEntityShortId(matchId, entityId);
+        var ent = board.GetEntityByID(entityId);
+        if (ent is CardEntity ce)
+        {
+            var dmg = ce.damageCounters * 10;
+            return new
+            {
+                entityId = shortId,
+                cardName = ce.cardName,
+                cardSourceId = ce.cardSourceID,
+                pos = ce.currentGamePos.ToString(),
+                damage = dmg > 0 ? (int?)dmg : null,
+                hp = ce.cardSource?.hp ?? 0,
+                types = ce.baseCardType?.Select(t => CardInfoService.ToShortTypeCode(t.ToString())).ToList() ?? new List<string>()
+            };
+        }
+        return new { entityId = shortId, type = ent?.GetType().Name ?? "Unknown" };
+    }
+
+    private static List<object> SerializeEntityEffects(MatchBoard board, MatchEntity? entity, StateInformation stateInfo)
+    {
+        var result = new List<object>();
+        if (entity is null) return result;
+
+        try
+        {
+            var effects = board.GetAppliedOrVisualStatusEffects(entity, stateInfo);
+            if (effects is null) return result;
+
+            foreach (var e in effects)
+            {
+                if (e is null || !e.effectEnabled) continue;
+                result.Add(new
+                {
+                    type = e.statusEffect.ToString(),
+                    value = e.intVal != 0 ? (int?)e.intVal : null,
+                    source = string.IsNullOrWhiteSpace(e.actionName) ? null : e.actionName,
+                    duration = e.remainingDuration.ToString()
+                });
+            }
+        }
+        catch
+        {
+            // ignore status effect lookup failures
+        }
+        return result;
+    }
+
+    private static object SerializePokemon(CardEntity ce, MatchBoard board, StateInformation stateInfo, string matchId, bool isSelf)
+    {
+        var hp = ce.cardSource?.hp ?? 0;
+        var dmg = ce.damageCounters * 10;
+
+        string? weakness = null;
+        if (ce.cardSource?.weakness is { Count: > 0 } && ce.cardSource.weaknessAmt > 0)
+        {
+            var wTypes = string.Join("/", ce.cardSource.weakness.Select(t => CardInfoService.ToShortTypeCode(t.ToString())));
+            weakness = $"{wTypes}*{ce.cardSource.weaknessAmt}";
+        }
+
+        string? resistance = null;
+        if (ce.cardSource?.resistance is { Count: > 0 } && ce.cardSource.resistanceAmt > 0)
+        {
+            var rTypes = string.Join("/", ce.cardSource.resistance.Select(t => CardInfoService.ToShortTypeCode(t.ToString())));
+            resistance = $"{rTypes}-{ce.cardSource.resistanceAmt}";
+        }
+
+        var energy = (ce.attachedEnergy ?? new List<CardEntity>()).Select(CardInfoService.FormatEnergyToken).ToList();
+        var tools = (ce.attachedTools ?? new List<CardEntity>()).Select(t => t.cardName).ToList();
+        var effects = SerializeEntityEffects(board, ce, stateInfo);
+        var actions = SerializePokemonActions(ce, stateInfo, matchId, isSelf);
+
+        return new
+        {
+            entityId = ShortIdRegistry.ToEntityShortId(matchId, ce.entityID),
+            cardSourceId = ce.cardSourceID,
+            cardName = ce.cardName,
+            stage = ce.cardSource?.cardStage.ToString(),
+            types = ce.baseCardType?.Select(t => CardInfoService.ToShortTypeCode(t.ToString())).ToList() ?? new List<string>(),
+            hp,
+            damage = dmg > 0 ? (int?)dmg : null,
+            weakness,
+            resistance,
+            retreatCost = ce.cardSource?.retreatCost ?? 0,
+            energy = energy.Count > 0 ? energy : null,
+            tools = tools.Count > 0 ? tools : null,
+            effects = effects.Count > 0 ? effects : null,
+            actions = actions.Count > 0 ? actions : null
+        };
+    }
+
+    private static List<string> SerializePokemonActions(CardEntity ce, StateInformation stateInfo, string matchId, bool isSelf)
+    {
+        var result = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+
+        void AddAction(string kind, string actionName, string? actionGuid, ActionType actionType, string? energyCost)
+        {
+            if (string.IsNullOrWhiteSpace(actionName)) return;
+            var key = !string.IsNullOrEmpty(actionGuid) ? actionGuid : $"{kind}:{actionName}";
+            if (!seen.Add(key)) return;
+
+            var (dmg, hasEffect) = CardInfoService.LookupActionMeta(ce, actionName);
+            var shortActionGuid = isSelf ? ShortIdRegistry.ToActionShortId(matchId, actionGuid) : null;
+            if (string.IsNullOrEmpty(shortActionGuid)) shortActionGuid = null;
+
+            if (actionType == ActionType.Attack)
+            {
+                var parts = new List<string> { actionName };
+                if (!string.IsNullOrEmpty(energyCost)) parts.Add(energyCost);
+                if (!string.IsNullOrEmpty(dmg))
+                {
+                    parts.Add(hasEffect ? $"{dmg}*" : dmg);
+                }
+                else if (hasEffect)
+                {
+                    parts[parts.Count - 1] += "*";
+                }
+                if (shortActionGuid is not null) parts.Add($"[{shortActionGuid}]");
+                result.Add(string.Join(" ", parts));
+            }
+            else
+            {
+                var cleanName = actionName;
+                foreach (var pfx in new[] { "[Ability] ", "[Passive] ", "[Triggered] " })
+                {
+                    if (cleanName.StartsWith(pfx, StringComparison.Ordinal))
+                    {
+                        cleanName = cleanName.Substring(pfx.Length);
+                        break;
+                    }
+                }
+                cleanName = cleanName.Trim();
+                if (string.IsNullOrEmpty(cleanName)) return;
+
+                var label = kind switch
+                {
+                    "PassiveAbility" => $"[Passive] {cleanName}",
+                    "TriggeredAbility" => $"[Triggered] {cleanName}",
+                    _ => $"[Ability] {cleanName}"
+                };
+
+                if (kind == "Ability" && shortActionGuid is not null)
+                {
+                    label = $"{label} [{shortActionGuid}]";
+                }
+                result.Add(label);
+            }
+        }
+
+        try
+        {
+            var uses = ce.GetUseActions(false);
+            if (uses is not null)
+            {
+                foreach (var a in uses)
+                {
+                    AddAction(a.actionType == ActionType.Attack ? "Attack" : "Ability", a.actionName, a.actionGuid, a.actionType, (a as CardAction)?.energyCost);
+                }
+            }
+        }
+        catch { }
+
+        try
+        {
+            var passives = ce.GetPassiveActions(true);
+            if (passives is not null)
+            {
+                foreach (var a in passives)
+                {
+                    AddAction("PassiveAbility", a.EffectName, a.actionGuid, a.actionType, null);
+                }
+            }
+        }
+        catch { }
+
+        try
+        {
+            var triggered = ce.GetTriggeredActions(true, stateInfo);
+            if (triggered is not null)
+            {
+                foreach (var a in triggered)
+                {
+                    AddAction("TriggeredAbility", a.actionName, a.actionGuid, a.actionType, null);
+                }
+            }
+        }
+        catch { }
+
+        return result;
+    }
+
+    private static Dictionary<string, int>? AggregateCardCounts(List<CardEntity>? cards)
+    {
+        if (cards is null || cards.Count == 0) return null;
+        var dict = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var c in cards)
+        {
+            var name = !string.IsNullOrWhiteSpace(c.cardName) ? c.cardName : c.cardSourceID;
+            dict[name] = dict.TryGetValue(name, out var cur) ? cur + 1 : 1;
+        }
+        return dict;
+    }
+
+    private static object SerializeCardDetailed(CardEntity ce, string matchId)
+    {
+        bool isPokemon = ce.cardSource?.cardFormat == CardFormat.Pokemon ||
+                         (ce.cardSource?.cardStage is CardStage st && st != CardStage.NONE) ||
+                         CardInfoService.TryGetCardRow(ce.cardSourceID)?.IsPokemonCard() == true;
+        return new
+        {
+            entityId = ShortIdRegistry.ToEntityShortId(matchId, ce.entityID),
+            cardName = ce.cardName,
+            cardSourceId = isPokemon ? ce.cardSourceID : null
+        };
+    }
+
+    private static object SerializeCardBrief(CardEntity ce, string matchId) => new
+    {
+        entityId = ShortIdRegistry.ToEntityShortId(matchId, ce.entityID),
+        cardSourceId = ce.cardSourceID,
+        cardName = ce.cardName
+    };
+
+    internal static MatchManager? SafeGetMatchManager()
+    {
+        try
+        {
+            return MatchManager.GetInstanceFromScene();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+}
