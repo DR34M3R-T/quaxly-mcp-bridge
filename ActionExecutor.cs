@@ -43,10 +43,10 @@ internal static class ActionExecutor
 {
     private static string? _setupReadyMatchId;
 
-    public static bool IsSetupReadyForMatch(string? matchId, int selfPrizesCount)
+    public static bool IsSetupReadyForMatch(MatchManager mm, string? matchId)
     {
-        if (selfPrizesCount > 0) return true;
-        return !string.IsNullOrEmpty(matchId) && string.Equals(_setupReadyMatchId, matchId, StringComparison.Ordinal);
+        return GameReflect.IsEndTurnPressed(mm) ||
+               (!string.IsNullOrEmpty(matchId) && string.Equals(_setupReadyMatchId, matchId, StringComparison.Ordinal));
     }
 
     public static object GetActionsPayload()
@@ -86,10 +86,9 @@ internal static class ActionExecutor
             _setupReadyMatchId = null;
         }
 
-        var selfPrizes = match.isPlayer1 ? board.p1Prize : board.p2Prize;
         if ((!mm.IsMyTurn && !mm.IsSetupPhase) ||
             (!mm.IsSetupPhase && !mm.CanPerformNewActions) ||
-            (mm.IsSetupPhase && IsSetupReadyForMatch(match.matchID, selfPrizes?.Count ?? 0)) ||
+            (mm.IsSetupPhase && IsSetupReadyForMatch(mm, match.matchID)) ||
             mm.IsOperationProcessing ||
             match.gameOver ||
             board.isGameOver)

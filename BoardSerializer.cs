@@ -79,8 +79,7 @@ internal static class BoardSerializer
         var activeSelection = GameReflect.GetSelectionRequest(activeOp);
         bool hasSelection = activeSelection is not null || SelectionTracker.IsMulliganOpen;
         string? selectionId = activeSelection?.selectionID ?? (SelectionTracker.IsMulliganOpen ? "mulligan-confirm" : null);
-        var selfPrizes = match.isPlayer1 ? board.p1Prize : board.p2Prize;
-        bool setupReady = mm.IsSetupPhase && ActionExecutor.IsSetupReadyForMatch(match.matchID, selfPrizes?.Count ?? 0);
+        bool setupReady = mm.IsSetupPhase && ActionExecutor.IsSetupReadyForMatch(mm, match.matchID);
 
         return new
         {

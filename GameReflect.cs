@@ -64,6 +64,12 @@ internal static class GameReflect
     private static readonly FieldInfo? MatchAccountIdField =
         AccessTools.Field(typeof(MatchInfo), "accountID");
 
+    private static readonly FieldInfo? EndTurnPressedField =
+        AccessTools.Field(typeof(MatchManager), "endTurnPressed");
+
+    public static bool IsEndTurnPressed(MatchManager? mm) =>
+        mm is not null && EndTurnPressedField?.GetValue(mm) is bool b && b;
+
     public static string GetMatchAccountId(MatchInfo? match) =>
         match is null ? string.Empty : MatchAccountIdField?.GetValue(match) as string ?? string.Empty;
 
