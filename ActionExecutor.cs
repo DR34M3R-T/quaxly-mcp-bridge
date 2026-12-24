@@ -41,14 +41,6 @@ internal sealed class DamageAssignment
 
 internal static class ActionExecutor
 {
-    private static string? _setupReadyMatchId;
-
-    public static bool IsSetupReadyForMatch(MatchManager mm, string? matchId)
-    {
-        return GameReflect.IsEndTurnPressed(mm) ||
-               (!string.IsNullOrEmpty(matchId) && string.Equals(_setupReadyMatchId, matchId, StringComparison.Ordinal));
-    }
-
     public static object GetActionsPayload()
     {
         var mm = BoardSerializer.SafeGetMatchManager();
@@ -81,14 +73,8 @@ internal static class ActionExecutor
             };
         }
 
-        if (!mm.IsSetupPhase && string.Equals(_setupReadyMatchId, match.matchID, StringComparison.Ordinal))
-        {
-            _setupReadyMatchId = null;
-        }
-
         if ((!mm.IsMyTurn && !mm.IsSetupPhase) ||
             (!mm.IsSetupPhase && !mm.CanPerformNewActions) ||
-            (mm.IsSetupPhase && IsSetupReadyForMatch(mm, match.matchID)) ||
             mm.IsOperationProcessing ||
             match.gameOver ||
             board.isGameOver)
@@ -105,6 +91,19 @@ internal static class ActionExecutor
         }
 
         var actions = EnumerateMainActions(mm, match, board);
+        if (actions.Count == 0)
+        {
+            return new
+            {
+                inMatch = true,
+                mode = "wait",
+                isMyTurn = mm.IsMyTurn,
+                canPerformNewActions = mm.CanPerformNewActions,
+                isOperationProcessing = mm.IsOperationProcessing,
+                actions = Array.Empty<object>()
+            };
+        }
+
         return new
         {
             inMatch = true,
@@ -341,8 +340,8 @@ internal static class ActionExecutor
             list.Add(new { type = "retreat" });
         }
 
-        bool hasEndTurn = TryCan(() => MatchUserOperations.CanEndTurn(match, accountId, playerNum, default));
-        if (hasEndTurn || (mm.IsSetupPhase && selfActive is not null))
+        bool hasEndTurn = TryCan(() => MatchUserOperations.CanEndTurn(match, accountId, playerNum, default)) || match.canEndTurn;
+        if (hasEndTurn)
         {
             list.Add(new { type = "endTurn" });
         }
@@ -427,10 +426,6 @@ internal static class ActionExecutor
                 return new { ok = true, executed = "Retreat" };
 
             case "endturn":
-                if (mm.IsSetupPhase)
-                {
-                    _setupReadyMatchId = matchId;
-                }
                 MatchUserOperations.EndTurn(matchId, false);
                 return new { ok = true, executed = "EndTurn" };
 
