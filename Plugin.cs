@@ -26,6 +26,7 @@ public static class Plugin
 
             _server = new LocalHttpServer(port);
             _server.Start();
+            DebugSnapshot.StartHotkeyWatcher();
 
             Metadata.Log.Info($"{Metadata.PluginId} {Metadata.PluginVersion} initialized on port {port}.");
         }

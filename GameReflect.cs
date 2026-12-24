@@ -67,8 +67,20 @@ internal static class GameReflect
     private static readonly FieldInfo? EndTurnPressedField =
         AccessTools.Field(typeof(MatchManager), "endTurnPressed");
 
+    private static readonly FieldInfo? ShowingSetupBannerField =
+        AccessTools.Field(typeof(MatchManager), "showingSetupBanner");
+
+    private static readonly PropertyInfo? WaitingForReadyProp =
+        AccessTools.Property(typeof(MatchManager), "_waitingForReady");
+
     public static bool IsEndTurnPressed(MatchManager? mm) =>
         mm is not null && EndTurnPressedField?.GetValue(mm) is bool b && b;
+
+    public static bool IsShowingSetupBanner(MatchManager? mm) =>
+        mm is not null && ShowingSetupBannerField?.GetValue(mm) is bool b && b;
+
+    public static bool IsWaitingForReady(MatchManager? mm) =>
+        mm is not null && WaitingForReadyProp?.GetValue(mm) is bool b && b;
 
     public static string GetMatchAccountId(MatchInfo? match) =>
         match is null ? string.Empty : MatchAccountIdField?.GetValue(match) as string ?? string.Empty;

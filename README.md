@@ -101,6 +101,8 @@ dotnet build Quaxly.McpBridge.csproj -c Release `
 | `/decks/test` | `POST` | 对指定卡组（或当前出战卡组）发起离线 Test Deck 人机测试，支持可选 `aiDeckId`/`aiDeckName` |
 | `/decks/matchmaking` | `POST` | 选中卡组并进入在线匹配队列（支持 `gameplayType: "Ranked" \| "Casual"` 与 `gameMode`） |
 | `/cards` | `GET` | 按需查询卡库完整卡效与招式文本（`?ids=...&names=...`，逗号分隔） |
+| `/debug/snapshot` | `GET` | 抓取当前 Unity 内部诊断标志位与完整局面快照（同时支持游戏内按 **`F9`** 快捷键写入 `%LOCALAPPDATA%\Quaxly.McpBridge\debug-snapshots.jsonl`） |
+| `/debug/marks` | `GET` | 读取近期已标记的诊断快照记录（`?limit=20`） |
 
 ### `POST /action` 请求示例
 

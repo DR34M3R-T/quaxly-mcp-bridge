@@ -139,6 +139,15 @@ internal sealed class LocalHttpServer
                         payload = RunOnMainThread(() => CardInfoService.BuildCardInfoPayload(ids, names));
                         break;
                     }
+                    case "GET /debug/snapshot":
+                        payload = RunOnMainThread(() => DebugSnapshot.CaptureSnapshot("http_snapshot", saveToHistory: true));
+                        break;
+                    case "GET /debug/marks":
+                    {
+                        int limit = query.TryGetValue("limit", out var limVal) && int.TryParse(limVal, out var parsedLim) ? parsedLim : 20;
+                        payload = DebugSnapshot.GetMarksPayload(limit);
+                        break;
+                    }
                     default:
                         statusCode = 404;
                         payload = new { ok = false, error = $"Unknown route: {method} {route}" };

@@ -409,10 +409,11 @@ internal static class DeckController
                             return;
                         }
 
+                        HUBRankedController? hrc = null;
                         IMatchmakingOverlay? overlay = null;
                         try
                         {
-                            var hrc = UnityEngine.Object.FindFirstObjectByType<HUBRankedController>();
+                            hrc = UnityEngine.Object.FindFirstObjectByType<HUBRankedController>(UnityEngine.FindObjectsInactive.Include);
                             if (hrc is not null)
                             {
                                 overlay = HarmonyLib.AccessTools.Field(typeof(HUBRankedController), "matchmakingOverlay")?.GetValue(hrc) as IMatchmakingOverlay;
@@ -443,6 +444,12 @@ internal static class DeckController
                             tcs.TrySetResult(new { ok = false, error = $"Matchmaking failed: {err?.ToString() ?? ctx.GameMode.ToString()}" });
                         }
 
+                        TPCI.Coroutines.YieldCommandDelegate? returnPostMatchCallback = null;
+                        if (GameManager.instance is not null)
+                        {
+                            returnPostMatchCallback = GameManager.instance.LoadMainSceneAsync;
+                        }
+
                         NetworkMatchController.JoinMatchMaking(
                             userDeck,
                             gameplayType,
@@ -452,7 +459,20 @@ internal static class DeckController
                             errorContext,
                             overlay,
                             OnJoinError,
-                            null);
+                            returnPostMatchCallback);
+
+                        if (hrc is not null)
+                        {
+                            try
+                            {
+                                HarmonyLib.AccessTools.Method(typeof(HUBRankedController), "ShowMatchmakingOverlay")
+                                    ?.Invoke(hrc, new object[] { gameplayType, mode, userDeck });
+                            }
+                            catch (Exception ex)
+                            {
+                                Metadata.Log.Error($"ShowMatchmakingOverlay failed: {ex.Message}");
+                            }
+                        }
 
                         tcs.TrySetResult(new
                         {
