@@ -144,8 +144,18 @@ internal static class BoardSerializer
             ? BattleLogTracker.GetCompactEventsSince(sinceEventSeq.Value, includeSelfEvents)
             : null;
 
-        var selfEffects = SerializeEntityEffects(board, selfPlayerEntity, stateInfo);
-        var oppEffects = SerializeEntityEffects(board, oppPlayerEntity, stateInfo);
+        var selfEffects = SerializeEntityEffects(
+            board,
+            selfPlayerEntity,
+            stateInfo,
+            match.myPlayerInfo?.posStatusEffects,
+            match.myPlayerInfo?.negsStatusEffects);
+        var oppEffects = SerializeEntityEffects(
+            board,
+            oppPlayerEntity,
+            stateInfo,
+            match.opPlayerInfo?.posStatusEffects,
+            match.opPlayerInfo?.negsStatusEffects);
 
         var benchLimitSelf = match.myPlayerInfo?.benchLimit ?? 5;
         var supporterLimit = match.myPlayerInfo?.supporterLimit ?? 1;
@@ -854,14 +864,19 @@ internal static class BoardSerializer
     private static bool IsCosmeticEffectType(string shortType) =>
         shortType is "VFXEffect" or "PassiveVisualEffect" or "EvolveEffects";
 
-    private static List<string> SerializeEntityEffects(MatchBoard board, MatchEntity? entity, StateInformation stateInfo, CardInfo? cardInfo = null)
+    private static List<string> SerializeEntityEffects(
+        MatchBoard board,
+        MatchEntity? entity,
+        StateInformation stateInfo,
+        IEnumerable<AppliedStatusEffect>? posEffects = null,
+        IEnumerable<AppliedStatusEffect>? negEffects = null)
     {
         var result = new List<string>();
         if (entity is null) return result;
 
         var seen = new HashSet<(string type, string source, int val)>();
 
-        void AddEffect(AppliedStatusEffect e)
+        void AddEffect(AppliedStatusEffect e, string? polarity)
         {
             var t = NormalizeEffectType(e.statusEffect.ToString());
             if (IsCosmeticEffectType(t)) return;
@@ -878,19 +893,16 @@ internal static class BoardSerializer
                     SpecialConditionType.CONFUSION => "Confused",
                     SpecialConditionType.PARALYZE => "Paralyzed",
                     SpecialConditionType.SLEEP => "Asleep",
-                    _ => e.intVal.ToString()
+                    _ => Math.Abs(e.intVal).ToString()
                 };
             }
-            else if (e.intVal > 0)
+            else if (e.intVal != 0)
             {
-                valPart = $"+{e.intVal}";
-            }
-            else if (e.intVal < 0)
-            {
-                valPart = e.intVal.ToString();
+                valPart = Math.Abs(e.intVal).ToString();
             }
 
-            var text = !string.IsNullOrWhiteSpace(src) ? $"{src}: {t}" : t;
+            var body = !string.IsNullOrWhiteSpace(src) ? $"{src}: {t}" : t;
+            var text = !string.IsNullOrEmpty(polarity) ? $"{polarity} {body}" : body;
             if (valPart is not null) text = $"{text} {valPart}";
 
             var dur = e.remainingDuration.ToString();
@@ -901,6 +913,27 @@ internal static class BoardSerializer
             result.Add(text);
         }
 
+        void AddClassifiedEffects(IEnumerable<AppliedStatusEffect>? list, string polarity)
+        {
+            if (list is null) return;
+            foreach (var e in list)
+            {
+                if (e is null) continue;
+                if (!e.effectEnabled && e.statusEffect == default && string.IsNullOrWhiteSpace(e.actionName)) continue;
+                AddEffect(e, polarity);
+            }
+        }
+
+        try
+        {
+            AddClassifiedEffects(posEffects, "[P]");
+            AddClassifiedEffects(negEffects, "[N]");
+        }
+        catch
+        {
+            // ignore CardInfo/PlayerInfo status effect lookup failures
+        }
+
         try
         {
             var effects = board.GetAppliedOrVisualStatusEffects(entity, stateInfo);
@@ -909,34 +942,16 @@ internal static class BoardSerializer
                 foreach (var e in effects)
                 {
                     if (e is null || !e.effectEnabled) continue;
-                    AddEffect(e);
+                    string? polarity = e.statusEffect?.forcePositive == true
+                        ? "[P]"
+                        : (e.statusEffect?.forceNegative == true ? "[N]" : null);
+                    AddEffect(e, polarity);
                 }
             }
         }
         catch
         {
             // ignore status effect lookup failures
-        }
-
-        void AddCardInfoEffects(IEnumerable<AppliedStatusEffect>? list)
-        {
-            if (list is null) return;
-            foreach (var e in list)
-            {
-                if (e is null) continue;
-                if (!e.effectEnabled && e.statusEffect == default && string.IsNullOrWhiteSpace(e.actionName)) continue;
-                AddEffect(e);
-            }
-        }
-
-        try
-        {
-            AddCardInfoEffects(cardInfo?.posStatusEffects);
-            AddCardInfoEffects(cardInfo?.negsStatusEffects);
-        }
-        catch
-        {
-            // ignore CardInfo status effect lookup failures
         }
 
         return result;
@@ -968,7 +983,7 @@ internal static class BoardSerializer
 
         var energy = (ce.attachedEnergy ?? new List<CardEntity>()).Select(CardInfoService.FormatEnergyToken).ToList();
         var tools = (ce.attachedTools ?? new List<CardEntity>()).Select(t => t.cardName).ToList();
-        var effects = SerializeEntityEffects(board, ce, stateInfo, cardInfo);
+        var effects = SerializeEntityEffects(board, ce, stateInfo, cardInfo?.posStatusEffects, cardInfo?.negsStatusEffects);
         var actions = SerializePokemonActions(ce, stateInfo, matchId, isSelf, (isSelf && isActive) ? cardInfo : null);
 
         return new
