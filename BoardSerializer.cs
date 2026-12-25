@@ -360,6 +360,7 @@ internal static class BoardSerializer
                 var info = ResolveSelectionCardInfo(board, activeOp, es, opt.cardAddress, opt.entityID);
                 if (info is null)
                 {
+                    allValidAreSelfBench = false;
                     var ent = board.GetEntityByID(opt.entityID);
                     cards.Add(new { entityId = shortEntityId, type = ent?.GetType().Name ?? "Unknown" });
                     continue;
