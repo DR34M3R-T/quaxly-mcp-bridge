@@ -854,9 +854,9 @@ internal static class BoardSerializer
     private static bool IsCosmeticEffectType(string shortType) =>
         shortType is "VFXEffect" or "PassiveVisualEffect" or "EvolveEffects";
 
-    private static List<object> SerializeEntityEffects(MatchBoard board, MatchEntity? entity, StateInformation stateInfo, CardInfo? cardInfo = null)
+    private static List<string> SerializeEntityEffects(MatchBoard board, MatchEntity? entity, StateInformation stateInfo, CardInfo? cardInfo = null)
     {
-        var result = new List<object>();
+        var result = new List<string>();
         if (entity is null) return result;
 
         var seen = new HashSet<(string type, string source, int val)>();
@@ -865,31 +865,40 @@ internal static class BoardSerializer
         {
             var t = NormalizeEffectType(e.statusEffect.ToString());
             if (IsCosmeticEffectType(t)) return;
-            var src = string.IsNullOrWhiteSpace(e.actionName) ? string.Empty : e.actionName;
+            var src = string.IsNullOrWhiteSpace(e.actionName) ? string.Empty : e.actionName.Trim();
             if (!seen.Add((t, src, e.intVal))) return;
 
-            object? effectValue = e.intVal != 0 ? e.intVal : null;
+            string? valPart = null;
             if (string.Equals(t, "SpecialConditionEffect", StringComparison.Ordinal) && e.intVal > 0)
             {
-                effectValue = (SpecialConditionType)e.intVal switch
+                valPart = (SpecialConditionType)e.intVal switch
                 {
                     SpecialConditionType.BURN => "Burned",
                     SpecialConditionType.POISON => "Poisoned",
                     SpecialConditionType.CONFUSION => "Confused",
                     SpecialConditionType.PARALYZE => "Paralyzed",
                     SpecialConditionType.SLEEP => "Asleep",
-                    _ => (object)e.intVal
+                    _ => e.intVal.ToString()
                 };
             }
+            else if (e.intVal > 0)
+            {
+                valPart = $"+{e.intVal}";
+            }
+            else if (e.intVal < 0)
+            {
+                valPart = e.intVal.ToString();
+            }
+
+            var text = !string.IsNullOrWhiteSpace(src) ? $"{src}: {t}" : t;
+            if (valPart is not null) text = $"{text} {valPart}";
 
             var dur = e.remainingDuration.ToString();
-            result.Add(new
+            if (!string.IsNullOrWhiteSpace(dur) && !string.Equals(dur, "UntilCanceled", StringComparison.Ordinal))
             {
-                type = t,
-                value = effectValue,
-                source = string.IsNullOrWhiteSpace(e.actionName) ? null : e.actionName,
-                duration = string.Equals(dur, "UntilCanceled", StringComparison.Ordinal) ? null : dur
-            });
+                text = $"{text} ({dur})";
+            }
+            result.Add(text);
         }
 
         try
