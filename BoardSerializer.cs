@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using MatchLogic;
 using RainierClientSDK;
 
@@ -5,6 +6,8 @@ namespace Quaxly.McpBridge;
 
 internal static class BoardSerializer
 {
+    private static readonly Regex RichTextTagRegex = new("<[^>]+>", RegexOptions.Compiled);
+    private static readonly Regex WhitespaceCollapseRegex = new(@"\s+", RegexOptions.Compiled);
     public static bool IsLobbyReady()
     {
         try
@@ -113,7 +116,7 @@ internal static class BoardSerializer
 
         BattleLogTracker.EnsureMatch(match.matchID);
 
-        var stateInfo = new StateInformation();
+        var stateInfo = new StateInformation { isGameActive = true };
         var isP1 = match.isPlayer1;
         var selfActive = isP1 ? board.p1Active : board.p2Active;
         var oppActive = isP1 ? board.p2Active : board.p1Active;
@@ -211,6 +214,37 @@ internal static class BoardSerializer
         }
     };
 
+    private static string? ResolveSelectionPrompt(VariableSelection vs)
+    {
+        var plLocId = vs.variableSelectionSettings?.plLocID;
+        if (!string.IsNullOrWhiteSpace(plLocId))
+        {
+            try
+            {
+                var localized = MatchLocalizationUtils.UpdateSelectionLocStrings(plLocId, vs.locParams);
+                if (!string.IsNullOrWhiteSpace(localized))
+                {
+                    var cleaned = WhitespaceCollapseRegex.Replace(RichTextTagRegex.Replace(localized, " "), " ").Trim();
+                    if (!string.IsNullOrEmpty(cleaned))
+                    {
+                        return cleaned;
+                    }
+                }
+            }
+            catch
+            {
+                // fallback below
+            }
+            return plLocId;
+        }
+
+        var sub = vs.subActionType.ToString();
+        return !string.IsNullOrWhiteSpace(sub) &&
+               !string.Equals(sub, "None", StringComparison.OrdinalIgnoreCase)
+            ? sub
+            : null;
+    }
+
     public static object? SerializeSelection(PlayerSelection sel, MatchBoard board, InputRequestOperation? activeOp = null, string? matchId = null, StateInformation? stateInfo = null)
     {
         var vs = sel.variableSelection;
@@ -219,6 +253,7 @@ internal static class BoardSerializer
         var originCard = board.GetEntityByID(sel.originCardEntityID) is CardEntity originCe
             ? originCe.cardName
             : null;
+        var prompt = ResolveSelectionPrompt(vs);
 
         object details = vs switch
         {
@@ -246,7 +281,7 @@ internal static class BoardSerializer
                     };
                 }).ToList()
             },
-            EntitySelection es => SerializeEntitySelection(activeOp, es, board, originCard, matchId, stateInfo),
+            EntitySelection es => SerializeEntitySelection(activeOp, es, board, originCard, matchId, stateInfo, prompt),
             ReparentSelection rs => new
             {
                 kind = "ReparentSelection",
@@ -306,14 +341,15 @@ internal static class BoardSerializer
         {
             selectionId = sel.selectionID,
             originCard,
+            prompt,
             selectionTime = sel.selectionTime,
             details
         };
     }
 
-    private static object SerializeEntitySelection(InputRequestOperation? activeOp, EntitySelection es, MatchBoard board, string? originCard, string? matchId, StateInformation? stateInfo = null)
+    private static object SerializeEntitySelection(InputRequestOperation? activeOp, EntitySelection es, MatchBoard board, string? originCard, string? matchId, StateInformation? stateInfo = null, string? resolvedPrompt = null)
     {
-        stateInfo ??= new StateInformation();
+        stateInfo ??= new StateInformation { isGameActive = true };
         bool revealOnly = es.totalMaxAmount == 0;
 
         if (revealOnly)
@@ -380,6 +416,7 @@ internal static class BoardSerializer
                         allValidAreSelfBench = false;
                     }
                     var dmg = info.Entity.damageCounters * 10;
+                    var pokeCardInfo = TryGetCardInfo(SafeGetMatchManager(), info.Entity.entityID);
                     cards.Add(new
                     {
                         entityId = shortEntityId,
@@ -387,7 +424,7 @@ internal static class BoardSerializer
                         cardName = info.CardName,
                         pos = info.Pos,
                         tag = info.Tag,
-                        hp = GetEffectiveHp(info.Entity, stateInfo),
+                        hp = GetEffectiveHp(info.Entity, stateInfo, pokeCardInfo),
                         damage = dmg > 0 ? (int?)dmg : null
                     });
                 }
@@ -469,7 +506,10 @@ internal static class BoardSerializer
             .Select(x => new { cardName = x.cardName, count = x.count })
             .ToList();
 
-        string? inferredPrompt = originCard is null && allValidAreSelfBench && validOptionCount > 0
+        string? inferredPrompt = string.IsNullOrWhiteSpace(resolvedPrompt) &&
+                                 originCard is null &&
+                                 allValidAreSelfBench &&
+                                 validOptionCount > 0
             ? "Choose a new Active Pokémon"
             : null;
 
@@ -694,6 +734,7 @@ internal static class BoardSerializer
         if (ent is CardEntity ce)
         {
             var dmg = ce.damageCounters * 10;
+            var cardInfo = TryGetCardInfo(SafeGetMatchManager(), ce.entityID);
             return new
             {
                 entityId = shortId,
@@ -701,7 +742,7 @@ internal static class BoardSerializer
                 cardSourceId = ce.cardSourceID,
                 pos = ce.currentGamePos.ToString(),
                 damage = dmg > 0 ? (int?)dmg : null,
-                hp = GetEffectiveHp(ce, new StateInformation()),
+                hp = GetEffectiveHp(ce, new StateInformation { isGameActive = true }, cardInfo),
                 types = ce.baseCardType?.Select(t => CardInfoService.ToShortTypeCode(t.ToString())).ToList() ?? new List<string>()
             };
         }
@@ -721,10 +762,15 @@ internal static class BoardSerializer
         }
     }
 
-    private static int GetEffectiveHp(CardEntity ce, StateInformation stateInfo)
+    private static int GetEffectiveHp(CardEntity ce, StateInformation stateInfo, CardInfo? cardInfo = null)
     {
+        if (cardInfo is not null && cardInfo.totalHP > 0)
+        {
+            return cardInfo.totalHP;
+        }
         try
         {
+            stateInfo.isGameActive = true;
             var total = ce.GetTotalHP(stateInfo);
             if (total > 0) return total;
         }
@@ -732,10 +778,15 @@ internal static class BoardSerializer
         return ce.cardSource?.hp ?? 0;
     }
 
-    private static int GetEffectiveRetreatCost(CardEntity ce, StateInformation stateInfo)
+    private static int GetEffectiveRetreatCost(CardEntity ce, StateInformation stateInfo, CardInfo? cardInfo = null)
     {
+        if (cardInfo is not null && !cardInfo.hideRetreat && cardInfo.retreatCost >= 0)
+        {
+            return cardInfo.retreatCost;
+        }
         try
         {
+            stateInfo.isGameActive = true;
             return ce.GetRetreatCost(stateInfo);
         }
         catch
@@ -792,6 +843,17 @@ internal static class BoardSerializer
         return preview;
     }
 
+    private static string NormalizeEffectType(string rawType)
+    {
+        const string prefix = "MatchLogic.";
+        return rawType.StartsWith(prefix, StringComparison.Ordinal)
+            ? rawType.Substring(prefix.Length)
+            : rawType;
+    }
+
+    private static bool IsCosmeticEffectType(string shortType) =>
+        shortType is "VFXEffect" or "PassiveVisualEffect" or "EvolveEffects";
+
     private static List<object> SerializeEntityEffects(MatchBoard board, MatchEntity? entity, StateInformation stateInfo, CardInfo? cardInfo = null)
     {
         var result = new List<object>();
@@ -801,16 +863,18 @@ internal static class BoardSerializer
 
         void AddEffect(AppliedStatusEffect e)
         {
-            var t = e.statusEffect.ToString();
+            var t = NormalizeEffectType(e.statusEffect.ToString());
+            if (IsCosmeticEffectType(t)) return;
             var src = string.IsNullOrWhiteSpace(e.actionName) ? string.Empty : e.actionName;
             if (!seen.Add((t, src, e.intVal))) return;
 
+            var dur = e.remainingDuration.ToString();
             result.Add(new
             {
                 type = t,
                 value = e.intVal != 0 ? (int?)e.intVal : null,
                 source = string.IsNullOrWhiteSpace(e.actionName) ? null : e.actionName,
-                duration = e.remainingDuration.ToString()
+                duration = string.Equals(dur, "UntilCanceled", StringComparison.Ordinal) ? null : dur
             });
         }
 
@@ -831,18 +895,21 @@ internal static class BoardSerializer
             // ignore status effect lookup failures
         }
 
+        void AddCardInfoEffects(IEnumerable<AppliedStatusEffect>? list)
+        {
+            if (list is null) return;
+            foreach (var e in list)
+            {
+                if (e is null) continue;
+                if (!e.effectEnabled && e.statusEffect == default && string.IsNullOrWhiteSpace(e.actionName)) continue;
+                AddEffect(e);
+            }
+        }
+
         try
         {
-            var allEffects = cardInfo?.allStatusEffects;
-            if (allEffects is not null)
-            {
-                foreach (var e in allEffects)
-                {
-                    if (e is null) continue;
-                    if (!e.effectEnabled && e.statusEffect == default && string.IsNullOrWhiteSpace(e.actionName)) continue;
-                    AddEffect(e);
-                }
-            }
+            AddCardInfoEffects(cardInfo?.posStatusEffects);
+            AddCardInfoEffects(cardInfo?.negsStatusEffects);
         }
         catch
         {
@@ -856,7 +923,7 @@ internal static class BoardSerializer
     {
         var cardInfo = TryGetCardInfo(mm, ce.entityID);
         var baseHp = ce.cardSource?.hp ?? 0;
-        var hp = GetEffectiveHp(ce, stateInfo);
+        var hp = GetEffectiveHp(ce, stateInfo, cardInfo);
         var dmg = ce.damageCounters * 10;
 
         string? weakness = null;
@@ -874,7 +941,7 @@ internal static class BoardSerializer
         }
 
         var baseRetreatCost = ce.cardSource?.retreatCost ?? 0;
-        var retreatCost = GetEffectiveRetreatCost(ce, stateInfo);
+        var retreatCost = GetEffectiveRetreatCost(ce, stateInfo, cardInfo);
 
         var energy = (ce.attachedEnergy ?? new List<CardEntity>()).Select(CardInfoService.FormatEnergyToken).ToList();
         var tools = (ce.attachedTools ?? new List<CardEntity>()).Select(t => t.cardName).ToList();
