@@ -148,8 +148,8 @@ internal static class BoardSerializer
         var supporterLimit = match.myPlayerInfo?.supporterLimit ?? 1;
         var energyLimit = match.myPlayerInfo?.energyLimit ?? 1;
         var benchLimitOpp = match.opPlayerInfo?.benchLimit ?? 5;
-        var selfBenchList = (selfBench ?? new List<CardEntity>()).Select(p => SerializePokemon(p, board, stateInfo, matchId, true)).ToList();
-        var oppBenchList = (oppBench ?? new List<CardEntity>()).Select(p => SerializePokemon(p, board, stateInfo, matchId, false)).ToList();
+        var selfBenchList = (selfBench ?? new List<CardEntity>()).Select(p => SerializePokemon(p, board, stateInfo, matchId, true, false, mm)).ToList();
+        var oppBenchList = (oppBench ?? new List<CardEntity>()).Select(p => SerializePokemon(p, board, stateInfo, matchId, false, false, mm)).ToList();
         bool isOver = match.gameOver || board.isGameOver;
 
         return new
@@ -170,7 +170,7 @@ internal static class BoardSerializer
                 supporterLimit = supporterLimit != 1 ? (int?)supporterLimit : null,
                 energyLimit = energyLimit != 1 ? (int?)energyLimit : null,
                 playerEffects = selfEffects.Count > 0 ? selfEffects : null,
-                active = selfActive is not null ? SerializePokemon(selfActive, board, stateInfo, matchId, true) : null,
+                active = selfActive is not null ? SerializePokemon(selfActive, board, stateInfo, matchId, true, true, mm) : null,
                 bench = selfBenchList.Count > 0 ? selfBenchList : null,
                 hand = (selfHand ?? new List<CardEntity>()).Select(c => SerializeCardDetailed(c, matchId)).ToList(),
                 deckCount = selfDeck?.Count ?? 0,
@@ -182,7 +182,7 @@ internal static class BoardSerializer
             {
                 benchLimit = benchLimitOpp != 5 ? (int?)benchLimitOpp : null,
                 playerEffects = oppEffects.Count > 0 ? oppEffects : null,
-                active = oppActive is not null ? SerializePokemon(oppActive, board, stateInfo, matchId, false) : null,
+                active = oppActive is not null ? SerializePokemon(oppActive, board, stateInfo, matchId, false, true, mm) : null,
                 bench = oppBenchList.Count > 0 ? oppBenchList : null,
                 handCount = oppHand?.Count ?? 0,
                 deckCount = oppDeck?.Count ?? 0,
@@ -680,45 +680,162 @@ internal static class BoardSerializer
                 cardSourceId = ce.cardSourceID,
                 pos = ce.currentGamePos.ToString(),
                 damage = dmg > 0 ? (int?)dmg : null,
-                hp = ce.cardSource?.hp ?? 0,
+                hp = GetEffectiveHp(ce, new StateInformation()),
                 types = ce.baseCardType?.Select(t => CardInfoService.ToShortTypeCode(t.ToString())).ToList() ?? new List<string>()
             };
         }
         return new { entityId = shortId, type = ent?.GetType().Name ?? "Unknown" };
     }
 
-    private static List<object> SerializeEntityEffects(MatchBoard board, MatchEntity? entity, StateInformation stateInfo)
+    public static CardInfo? TryGetCardInfo(MatchManager? mm, string? entityId)
+    {
+        if (mm is null || string.IsNullOrEmpty(entityId)) return null;
+        try
+        {
+            return mm.TryGetRegisteredPublicCard(entityId, out var card3d) ? card3d?.cardInfo : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static int GetEffectiveHp(CardEntity ce, StateInformation stateInfo)
+    {
+        try
+        {
+            var total = ce.GetTotalHP(stateInfo);
+            if (total > 0) return total;
+        }
+        catch { }
+        return ce.cardSource?.hp ?? 0;
+    }
+
+    private static int GetEffectiveRetreatCost(CardEntity ce, StateInformation stateInfo)
+    {
+        try
+        {
+            return ce.GetRetreatCost(stateInfo);
+        }
+        catch
+        {
+            return ce.cardSource?.retreatCost ?? 0;
+        }
+    }
+
+    public static string? FormatAttackPreviewDamage(CardInfo? cardInfo, MatchAction? action, string? printedDmg)
+    {
+        if (cardInfo?.actionOutcomes is null || action is null) return null;
+        var srcId = action.actionSourceID;
+        if (string.IsNullOrEmpty(srcId) || !cardInfo.actionOutcomes.TryGetValue(srcId, out var outcomes) || outcomes is null || outcomes.Count == 0)
+        {
+            return null;
+        }
+
+        int minVal = int.MaxValue;
+        int maxVal = int.MinValue;
+        bool anyFlipUntil = false;
+        bool hasAny = false;
+
+        foreach (var o in outcomes)
+        {
+            if (o is null || !o.finished || o.finalDamage is null) continue;
+            hasAny = true;
+            int val = o.finalDamage.value;
+            if (val < minVal) minVal = val;
+            if (val > maxVal) maxVal = val;
+            if (o.flipUntil) anyFlipUntil = true;
+        }
+
+        if (!hasAny) return null;
+
+        bool hasVarSymbol = !string.IsNullOrEmpty(printedDmg) &&
+                            (printedDmg.Contains('+') || printedDmg.Contains('x') || printedDmg.Contains('×') || printedDmg.Contains('-'));
+
+        string preview;
+        if (anyFlipUntil && (hasVarSymbol || maxVal > minVal))
+        {
+            preview = $"{minVal}+";
+        }
+        else if (minVal == maxVal)
+        {
+            preview = minVal.ToString();
+        }
+        else
+        {
+            preview = $"{minVal}~{maxVal}";
+        }
+
+        if (string.IsNullOrEmpty(printedDmg) && minVal == 0 && maxVal == 0) return null;
+        if (string.Equals(preview, printedDmg, StringComparison.Ordinal)) return null;
+        return preview;
+    }
+
+    private static List<object> SerializeEntityEffects(MatchBoard board, MatchEntity? entity, StateInformation stateInfo, CardInfo? cardInfo = null)
     {
         var result = new List<object>();
         if (entity is null) return result;
 
+        var seen = new HashSet<(string type, string source, int val)>();
+
+        void AddEffect(AppliedStatusEffect e)
+        {
+            var t = e.statusEffect.ToString();
+            var src = string.IsNullOrWhiteSpace(e.actionName) ? string.Empty : e.actionName;
+            if (!seen.Add((t, src, e.intVal))) return;
+
+            result.Add(new
+            {
+                type = t,
+                value = e.intVal != 0 ? (int?)e.intVal : null,
+                source = string.IsNullOrWhiteSpace(e.actionName) ? null : e.actionName,
+                duration = e.remainingDuration.ToString()
+            });
+        }
+
         try
         {
             var effects = board.GetAppliedOrVisualStatusEffects(entity, stateInfo);
-            if (effects is null) return result;
-
-            foreach (var e in effects)
+            if (effects is not null)
             {
-                if (e is null || !e.effectEnabled) continue;
-                result.Add(new
+                foreach (var e in effects)
                 {
-                    type = e.statusEffect.ToString(),
-                    value = e.intVal != 0 ? (int?)e.intVal : null,
-                    source = string.IsNullOrWhiteSpace(e.actionName) ? null : e.actionName,
-                    duration = e.remainingDuration.ToString()
-                });
+                    if (e is null || !e.effectEnabled) continue;
+                    AddEffect(e);
+                }
             }
         }
         catch
         {
             // ignore status effect lookup failures
         }
+
+        try
+        {
+            var allEffects = cardInfo?.allStatusEffects;
+            if (allEffects is not null)
+            {
+                foreach (var e in allEffects)
+                {
+                    if (e is null) continue;
+                    if (!e.effectEnabled && e.statusEffect == default && string.IsNullOrWhiteSpace(e.actionName)) continue;
+                    AddEffect(e);
+                }
+            }
+        }
+        catch
+        {
+            // ignore CardInfo status effect lookup failures
+        }
+
         return result;
     }
 
-    private static object SerializePokemon(CardEntity ce, MatchBoard board, StateInformation stateInfo, string matchId, bool isSelf)
+    private static object SerializePokemon(CardEntity ce, MatchBoard board, StateInformation stateInfo, string matchId, bool isSelf, bool isActive = false, MatchManager? mm = null)
     {
-        var hp = ce.cardSource?.hp ?? 0;
+        var cardInfo = TryGetCardInfo(mm, ce.entityID);
+        var baseHp = ce.cardSource?.hp ?? 0;
+        var hp = GetEffectiveHp(ce, stateInfo);
         var dmg = ce.damageCounters * 10;
 
         string? weakness = null;
@@ -735,10 +852,13 @@ internal static class BoardSerializer
             resistance = $"{rTypes}-{ce.cardSource.resistanceAmt}";
         }
 
+        var baseRetreatCost = ce.cardSource?.retreatCost ?? 0;
+        var retreatCost = GetEffectiveRetreatCost(ce, stateInfo);
+
         var energy = (ce.attachedEnergy ?? new List<CardEntity>()).Select(CardInfoService.FormatEnergyToken).ToList();
         var tools = (ce.attachedTools ?? new List<CardEntity>()).Select(t => t.cardName).ToList();
-        var effects = SerializeEntityEffects(board, ce, stateInfo);
-        var actions = SerializePokemonActions(ce, stateInfo, matchId, isSelf);
+        var effects = SerializeEntityEffects(board, ce, stateInfo, cardInfo);
+        var actions = SerializePokemonActions(ce, stateInfo, matchId, isSelf, (isSelf && isActive) ? cardInfo : null);
 
         return new
         {
@@ -748,10 +868,12 @@ internal static class BoardSerializer
             stage = ce.cardSource?.cardStage.ToString(),
             types = ce.baseCardType?.Select(t => CardInfoService.ToShortTypeCode(t.ToString())).ToList() ?? new List<string>(),
             hp,
+            baseHp = hp != baseHp ? (int?)baseHp : null,
             damage = dmg > 0 ? (int?)dmg : null,
             weakness,
             resistance,
-            retreatCost = ce.cardSource?.retreatCost ?? 0,
+            retreatCost,
+            baseRetreatCost = retreatCost != baseRetreatCost ? (int?)baseRetreatCost : null,
             energy = energy.Count > 0 ? energy : null,
             tools = tools.Count > 0 ? tools : null,
             effects = effects.Count > 0 ? effects : null,
@@ -759,12 +881,12 @@ internal static class BoardSerializer
         };
     }
 
-    private static List<string> SerializePokemonActions(CardEntity ce, StateInformation stateInfo, string matchId, bool isSelf)
+    private static List<string> SerializePokemonActions(CardEntity ce, StateInformation stateInfo, string matchId, bool isSelf, CardInfo? activeCardInfo = null)
     {
         var result = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
 
-        void AddAction(string kind, string actionName, string? actionGuid, ActionType actionType, string? energyCost)
+        void AddAction(string kind, string actionName, string? actionGuid, ActionType actionType, string? energyCost, MatchAction? rawAction = null)
         {
             if (string.IsNullOrWhiteSpace(actionName)) return;
             var key = !string.IsNullOrEmpty(actionGuid) ? actionGuid : $"{kind}:{actionName}";
@@ -785,6 +907,11 @@ internal static class BoardSerializer
                 else if (hasEffect)
                 {
                     parts[parts.Count - 1] += "*";
+                }
+                var preview = FormatAttackPreviewDamage(activeCardInfo, rawAction, dmg);
+                if (!string.IsNullOrEmpty(preview))
+                {
+                    parts.Add($"(->{preview})");
                 }
                 if (shortActionGuid is not null) parts.Add($"[{shortActionGuid}]");
                 result.Add(string.Join(" ", parts));
@@ -825,7 +952,7 @@ internal static class BoardSerializer
             {
                 foreach (var a in uses)
                 {
-                    AddAction(a.actionType == ActionType.Attack ? "Attack" : "Ability", a.actionName, a.actionGuid, a.actionType, (a as CardAction)?.energyCost);
+                    AddAction(a.actionType == ActionType.Attack ? "Attack" : "Ability", a.actionName, a.actionGuid, a.actionType, (a as CardAction)?.energyCost, a);
                 }
             }
         }

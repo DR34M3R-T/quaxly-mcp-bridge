@@ -264,13 +264,21 @@ internal static class ActionExecutor
                 if (TryCan(() => MatchUserOperations.CanUseCard(poke.entityID, act.actionGuid, matchId, accountId, playerNum, default)))
                 {
                     var isAttack = act.actionType == ActionType.Attack;
+                    string? previewDamage = null;
+                    if (isAttack && ReferenceEquals(poke, selfActive))
+                    {
+                        var cardInfo = BoardSerializer.TryGetCardInfo(mm, poke.entityID);
+                        var (printedDmg, _) = CardInfoService.LookupActionMeta(poke, act.actionName);
+                        previewDamage = BoardSerializer.FormatAttackPreviewDamage(cardInfo, act, printedDmg);
+                    }
                     list.Add(new
                     {
                         type = isAttack ? "attack" : "use",
                         entityId = shortPokeId,
                         cardName = poke.cardName,
                         actionGuid = ShortIdRegistry.ToActionShortId(matchId, act.actionGuid),
-                        actionName = act.actionName
+                        actionName = act.actionName,
+                        previewDamage
                     });
                 }
             }
