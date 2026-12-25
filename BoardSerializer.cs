@@ -191,7 +191,7 @@ internal static class BoardSerializer
                 lostZone = AggregateCardCounts(oppLost)
             },
             pendingSelection = activeSelection is not null
-                ? SerializeSelection(activeSelection, board, activeOp, matchId)
+                ? SerializeSelection(activeSelection, board, activeOp, matchId, stateInfo)
                 : (SelectionTracker.IsMulliganOpen ? SerializeMulliganConfirm() : null)
         };
     }
@@ -211,7 +211,7 @@ internal static class BoardSerializer
         }
     };
 
-    public static object? SerializeSelection(PlayerSelection sel, MatchBoard board, InputRequestOperation? activeOp = null, string? matchId = null)
+    public static object? SerializeSelection(PlayerSelection sel, MatchBoard board, InputRequestOperation? activeOp = null, string? matchId = null, StateInformation? stateInfo = null)
     {
         var vs = sel.variableSelection;
         if (vs is null) return null;
@@ -246,7 +246,7 @@ internal static class BoardSerializer
                     };
                 }).ToList()
             },
-            EntitySelection es => SerializeEntitySelection(activeOp, es, board, originCard, matchId),
+            EntitySelection es => SerializeEntitySelection(activeOp, es, board, originCard, matchId, stateInfo),
             ReparentSelection rs => new
             {
                 kind = "ReparentSelection",
@@ -311,8 +311,9 @@ internal static class BoardSerializer
         };
     }
 
-    private static object SerializeEntitySelection(InputRequestOperation? activeOp, EntitySelection es, MatchBoard board, string? originCard, string? matchId)
+    private static object SerializeEntitySelection(InputRequestOperation? activeOp, EntitySelection es, MatchBoard board, string? originCard, string? matchId, StateInformation? stateInfo = null)
     {
+        stateInfo ??= new StateInformation();
         bool revealOnly = es.totalMaxAmount == 0;
 
         if (revealOnly)
@@ -334,6 +335,13 @@ internal static class BoardSerializer
 
         var allValidIds = new HashSet<string>(StringComparer.Ordinal);
         var availableGroups = new List<object>();
+        var currentMatch = SafeGetMatchManager()?.currentMatch;
+        bool hasSelfBenchContext = currentMatch is not null;
+        bool isP1 = currentMatch?.isPlayer1 ?? false;
+        bool selfHasActive = hasSelfBenchContext && (isP1 ? board.p1Active : board.p2Active) is not null;
+        string selfBenchPos = isP1 ? nameof(BoardPos.Player1Bench) : nameof(BoardPos.Player2Bench);
+        int validOptionCount = 0;
+        bool allValidAreSelfBench = hasSelfBenchContext && !selfHasActive;
 
         for (int gi = 0; gi < es.selectionGroups.Count; gi++)
         {
@@ -365,6 +373,11 @@ internal static class BoardSerializer
 
                 if (isBoardPokemon && info.Entity is not null)
                 {
+                    validOptionCount++;
+                    if (allValidAreSelfBench && info.Pos != selfBenchPos)
+                    {
+                        allValidAreSelfBench = false;
+                    }
                     var dmg = info.Entity.damageCounters * 10;
                     cards.Add(new
                     {
@@ -373,12 +386,14 @@ internal static class BoardSerializer
                         cardName = info.CardName,
                         pos = info.Pos,
                         tag = info.Tag,
-                        hp = info.Entity.cardSource?.hp ?? 0,
+                        hp = GetEffectiveHp(info.Entity, stateInfo),
                         damage = dmg > 0 ? (int?)dmg : null
                     });
                 }
                 else
                 {
+                    validOptionCount++;
+                    allValidAreSelfBench = false;
                     var key = $"{info.LogicId}|{info.Pos}";
                     if (collapsedMap.TryGetValue(key, out var idx))
                     {
@@ -453,10 +468,15 @@ internal static class BoardSerializer
             .Select(x => new { cardName = x.cardName, count = x.count })
             .ToList();
 
+        string? inferredPrompt = originCard is null && allValidAreSelfBench && validOptionCount > 0
+            ? "Choose a new Active Pokémon"
+            : null;
+
         return new
         {
             kind = "EntitySelection",
             originCard,
+            prompt = inferredPrompt,
             totalMinAmount = es.totalMinAmount,
             totalMaxAmount = es.totalMaxAmount,
             available = availableGroups,
@@ -928,7 +948,7 @@ internal static class BoardSerializer
                     }
                 }
                 cleanName = cleanName.Trim();
-                if (string.IsNullOrEmpty(cleanName)) return;
+                if (string.IsNullOrEmpty(cleanName) || string.Equals(cleanName, "<empty>", StringComparison.OrdinalIgnoreCase)) return;
 
                 var label = kind switch
                 {
@@ -999,17 +1019,16 @@ internal static class BoardSerializer
         return dict;
     }
 
-    private static object SerializeCardDetailed(CardEntity ce, string matchId)
+    private static string SerializeCardDetailed(CardEntity ce, string matchId)
     {
         bool isPokemon = ce.cardSource?.cardFormat == CardFormat.Pokemon ||
                          (ce.cardSource?.cardStage is CardStage st && st != CardStage.NONE) ||
                          CardInfoService.TryGetCardRow(ce.cardSourceID)?.IsPokemonCard() == true;
-        return new
-        {
-            entityId = ShortIdRegistry.ToEntityShortId(matchId, ce.entityID),
-            cardName = ce.cardName,
-            cardSourceId = isPokemon ? ce.cardSourceID : null
-        };
+        var shortId = ShortIdRegistry.ToEntityShortId(matchId, ce.entityID);
+        var name = !string.IsNullOrWhiteSpace(ce.cardName) ? ce.cardName : ce.cardSourceID;
+        return isPokemon && !string.IsNullOrWhiteSpace(ce.cardSourceID)
+            ? $"{shortId}:{name} [{ce.cardSourceID}]"
+            : $"{shortId}:{name}";
     }
 
     private static object SerializeCardBrief(CardEntity ce, string matchId) => new

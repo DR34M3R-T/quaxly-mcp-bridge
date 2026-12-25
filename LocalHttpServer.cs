@@ -291,8 +291,8 @@ internal sealed class LocalHttpServer
         {
             var eqIndex = part.IndexOf('=');
             if (eqIndex <= 0) continue;
-            var key = Uri.UnescapeDataString(part.Substring(0, eqIndex));
-            var value = Uri.UnescapeDataString(part.Substring(eqIndex + 1));
+            var key = Uri.UnescapeDataString(part.Substring(0, eqIndex).Replace('+', ' '));
+            var value = Uri.UnescapeDataString(part.Substring(eqIndex + 1).Replace('+', ' '));
             result[key] = value;
         }
         return result;

@@ -151,7 +151,7 @@ internal static class BattleLogTracker
                 if (!includeSelf && e.Actor == "self" && !IsHighSignalSelfEvent(e)) continue;
                 if (e.Kind == "phase") continue;
 
-                var tag = e.Actor == "opponent" ? "AI" : (e.Actor == "system" ? "SYS" : "ME");
+                var tag = e.Actor == "opponent" ? "OPP" : (e.Actor == "system" ? "SYS" : "ME");
                 var line = !string.IsNullOrWhiteSpace(e.SubText)
                     ? $"[T{e.TurnNumber} {tag}] {e.Text} ({e.SubText})"
                     : $"[T{e.TurnNumber} {tag}] {e.Text}";
