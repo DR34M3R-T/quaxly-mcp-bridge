@@ -5,6 +5,22 @@ All notable changes to `Quaxly.McpBridge` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-26
+
+### Added
+- 宝可梦状态新增实时有效 `hp` 与 `retreatCost`（优先读取 `CardInfo.totalHP`/`retreatCost`，并以 `StateInformation { isGameActive = true }` 兜底；偏离基础值时附带 `baseHp`/`baseRetreatCost`），同步覆盖 `SerializeEntitySelection` 与 `DescribeEntity`。
+- 我方前场宝可梦的攻击动作新增实时伤害预览 `(->Preview)` 与 `previewDamage`（支持精准数值、`min~max` 区间、`min+` 无限掷硬币与 `0` 免疫；与卡面一致时省略）。
+- 合并 `CardInfo.posStatusEffects` / `negsStatusEffects`（覆盖特草、道具、场地与特性增益），并将 `SpecialConditionEffect` 语义化为 `Burned`/`Poisoned`/`Confused`/`Paralyzed`/`Asleep`。
+- `pendingSelection` 新增本地化 `prompt` 字段（基于 `plLocID` 与 `MatchLocalizationUtils.UpdateSelectionLocStrings`），无来源换前场时兜底 `"Choose a new Active Pokémon"`。
+
+### Changed
+- **Breaking Change**：`self.hand` 由对象数组调整为紧凑字符串数组（`"eN:CardName"` / `"eN:PokemonName [cardSourceId]"`）；`effects` / `playerEffects` 调整为紧凑字符串数组（`"Source: Type +Val (Duration)"`，省略默认 `UntilCanceled`、去除 `MatchLogic.` 前缀并过滤 `VFXEffect`/`PassiveVisualEffect`/`EvolveEffects`）。需与 `agy-ptcg-mcp v0.2.0` 配套升级。
+- `BattleLogTracker` 对手事件前缀由 `[T* AI]` 统一为 `[T* OPP]`，兼容好友战、排位赛与 Test Deck。
+
+### Fixed
+- `LocalHttpServer.ParseQueryString` 先将 `+` 解码为空格再调用 `Uri.UnescapeDataString`，修复含空格卡名/卡组名查询返回空结果的问题。
+- 过滤引擎无特性宝可梦的 `[Passive] <empty>` 占位项；完善 `info is null` 时 `allValidAreSelfBench` 推断保护。
+
 ## [0.1.0] - 2026-12-25
 
 ### Added
