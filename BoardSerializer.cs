@@ -868,11 +868,25 @@ internal static class BoardSerializer
             var src = string.IsNullOrWhiteSpace(e.actionName) ? string.Empty : e.actionName;
             if (!seen.Add((t, src, e.intVal))) return;
 
+            object? effectValue = e.intVal != 0 ? e.intVal : null;
+            if (string.Equals(t, "SpecialConditionEffect", StringComparison.Ordinal) && e.intVal > 0)
+            {
+                effectValue = (SpecialConditionType)e.intVal switch
+                {
+                    SpecialConditionType.BURN => "Burned",
+                    SpecialConditionType.POISON => "Poisoned",
+                    SpecialConditionType.CONFUSION => "Confused",
+                    SpecialConditionType.PARALYZE => "Paralyzed",
+                    SpecialConditionType.SLEEP => "Asleep",
+                    _ => (object)e.intVal
+                };
+            }
+
             var dur = e.remainingDuration.ToString();
             result.Add(new
             {
                 type = t,
-                value = e.intVal != 0 ? (int?)e.intVal : null,
+                value = effectValue,
                 source = string.IsNullOrWhiteSpace(e.actionName) ? null : e.actionName,
                 duration = string.Equals(dur, "UntilCanceled", StringComparison.Ordinal) ? null : dur
             });
