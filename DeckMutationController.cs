@@ -190,10 +190,9 @@ internal static class DeckMutationController
 
     public static object CreateDeck(string body)
     {
-        var inv = PlayerInventoryManager.instance;
-        if (inv is null)
+        if (!UnityMainThreadDispatcher.Exists())
         {
-            return new { ok = false, error = "PlayerInventoryManager is not available (client not logged in yet)." };
+            return new { ok = false, error = "UnityMainThreadDispatcher is not initialized." };
         }
 
         JObject json;
@@ -222,104 +221,132 @@ internal static class DeckMutationController
             return new { ok = false, error = "Provide either deckText or cards map." };
         }
 
-        Dictionary<string, int> cards;
-        List<string> invalidImportLines = new();
+        var tcs = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        if (!string.IsNullOrWhiteSpace(deckText))
+        UnityMainThreadDispatcher.Instance().Enqueue(async () =>
         {
-            if (!TryParseDeckText(deckText, out cards, out invalidImportLines, out var parseErr))
+            try
             {
-                return new { ok = false, error = parseErr, invalidImportLines };
-            }
-        }
-        else
-        {
-            if (!TryParseCardsMap(cardsObj!, out cards, out var mapErr))
-            {
-                return new { ok = false, error = mapErr };
-            }
-        }
-
-        var guid = Guid.NewGuid().ToString();
-        var deck = new DeckInfo
-        {
-            id = guid,
-            DeckGuid = guid,
-            deckName = deckName,
-            cards = cards
-        };
-
-        // Snapshot existing deck IDs and copy default cosmetics so UI renders cleanly.
-        var beforeIds = new HashSet<string>(StringComparer.Ordinal);
-        try
-        {
-            var existing = new Dictionary<string, DeckInfo>();
-            inv.GetCachedDecks(ref existing);
-            if (existing is not null)
-            {
-                foreach (var key in existing.Keys) beforeIds.Add(key);
-                var sample = existing.Values.FirstOrDefault(d => !string.IsNullOrEmpty(d.deckBox));
-                if (sample is not null)
+                var inv = PlayerInventoryManager.instance;
+                if (inv is null)
                 {
-                    deck.deckBox = sample.deckBox;
-                    deck.sleeve = sample.sleeve;
-                    deck.coin = sample.coin;
+                    tcs.TrySetResult(new { ok = false, error = "PlayerInventoryManager is not available (client not logged in yet)." });
+                    return;
                 }
-            }
-        }
-        catch
-        {
-            // optional cosmetic defaults
-        }
 
-        var validation = ValidateAndCheckOwnership(inv, deck, mutateDeck: true);
-        DeckInfo persisted = deck;
+                Dictionary<string, int> cards;
+                List<string> invalidImportLines = new();
 
-        try
-        {
-            inv.SaveDeck(deck);
-
-            // CollectionHelper may re-encode deck.id (e.g. UUID -> Base64); resolve actual cached key.
-            var afterDecks = new Dictionary<string, DeckInfo>();
-            inv.GetCachedDecks(ref afterDecks);
-            if (afterDecks is not null)
-            {
-                persisted =
-                    afterDecks.Values.FirstOrDefault(d => !string.IsNullOrEmpty(d.id) && !beforeIds.Contains(d.id)) ??
-                    afterDecks.Values.FirstOrDefault(d => string.Equals(d.DeckGuid, guid, StringComparison.OrdinalIgnoreCase)) ??
-                    afterDecks.Values.LastOrDefault(d => string.Equals(d.deckName, deck.deckName, StringComparison.OrdinalIgnoreCase)) ??
-                    deck;
-            }
-
-            if (setActive)
-            {
-                inv.SetActiveDeck(mode, persisted.id, success =>
+                if (!string.IsNullOrWhiteSpace(deckText))
                 {
-                    if (!success)
+                    if (!TryParseDeckText(deckText, out cards, out invalidImportLines, out var parseErr))
                     {
-                        Metadata.Log.Error($"CreateDeck: SetActiveDeck failed for {persisted.id}");
+                        tcs.TrySetResult(new { ok = false, error = parseErr, invalidImportLines });
+                        return;
                     }
+                }
+                else
+                {
+                    if (!TryParseCardsMap(cardsObj!, out cards, out var mapErr))
+                    {
+                        tcs.TrySetResult(new { ok = false, error = mapErr });
+                        return;
+                    }
+                }
+
+                var guid = Guid.NewGuid().ToString();
+                var deck = new DeckInfo
+                {
+                    id = string.Empty,
+                    DeckGuid = guid,
+                    deckName = deckName,
+                    cards = cards
+                };
+
+                var beforeIds = new HashSet<string>(StringComparer.Ordinal);
+                try
+                {
+                    var existing = new Dictionary<string, DeckInfo>();
+                    inv.GetCachedDecks(ref existing);
+                    if (existing is not null)
+                    {
+                        foreach (var key in existing.Keys) beforeIds.Add(key);
+                        var sample = existing.Values.FirstOrDefault(d => !string.IsNullOrEmpty(d.deckBox));
+                        if (sample is not null)
+                        {
+                            deck.deckBox = sample.deckBox;
+                            deck.sleeve = sample.sleeve;
+                            deck.coin = sample.coin;
+                        }
+                    }
+                }
+                catch
+                {
+                    // optional cosmetic defaults
+                }
+
+                var validation = ValidateAndCheckOwnership(inv, deck, mutateDeck: true);
+                inv.UpdateDeck(deck);
+                inv.SaveDecksToDisk(true);
+
+                try
+                {
+                    await inv.SaveDecksToServiceAsync(true);
+                }
+                catch (Exception ex)
+                {
+                    Metadata.Log.Error($"CreateDeck: SaveDecksToServiceAsync failed: {ex.Message}");
+                }
+
+                DeckInfo persisted = deck;
+                var afterDecks = new Dictionary<string, DeckInfo>();
+                inv.GetCachedDecks(ref afterDecks);
+                if (afterDecks is not null)
+                {
+                    persisted =
+                        afterDecks.Values.FirstOrDefault(d => !string.IsNullOrEmpty(d.id) && !beforeIds.Contains(d.id) && string.Equals(d.DeckGuid, guid, StringComparison.OrdinalIgnoreCase)) ??
+                        afterDecks.Values.FirstOrDefault(d => !string.IsNullOrEmpty(d.id) && !beforeIds.Contains(d.id) && string.Equals(d.deckName, deck.deckName, StringComparison.OrdinalIgnoreCase)) ??
+                        afterDecks.Values.FirstOrDefault(d => !string.IsNullOrEmpty(d.id) && !beforeIds.Contains(d.id)) ??
+                        deck;
+                }
+
+                if (setActive && !string.IsNullOrEmpty(persisted.id))
+                {
+                    inv.SetActiveDeck(mode, persisted.id, success =>
+                    {
+                        if (!success)
+                        {
+                            Metadata.Log.Error($"CreateDeck: SetActiveDeck failed for {persisted.id}");
+                        }
+                    });
+                }
+
+                tcs.TrySetResult(new
+                {
+                    ok = true,
+                    created = true,
+                    deckId = persisted.id,
+                    deckName = persisted.deckName,
+                    size = persisted.size,
+                    playableModes = validation.playableModes,
+                    missingCards = validation.missingCards.Count > 0 ? validation.missingCards : null,
+                    validationErrors = validation.validationErrors.Count > 0 ? validation.validationErrors : null,
+                    invalidImportLines = invalidImportLines.Count > 0 ? invalidImportLines : null,
+                    deckText = SafeExportDeckText(persisted)
                 });
             }
-        }
-        catch (Exception ex)
+            catch (Exception ex)
+            {
+                tcs.TrySetResult(new { ok = false, error = $"Failed to save deck: {ex.Message}" });
+            }
+        });
+
+        if (!tcs.Task.Wait(TimeSpan.FromSeconds(10)))
         {
-            return new { ok = false, error = $"Failed to save deck: {ex.Message}" };
+            return new { ok = false, error = "Timed out waiting for deck save to complete." };
         }
 
-        return new
-        {
-            ok = true,
-            created = true,
-            deckId = persisted.id,
-            deckName = persisted.deckName,
-            size = persisted.size,
-            playableModes = validation.playableModes,
-            missingCards = validation.missingCards.Count > 0 ? validation.missingCards : null,
-            validationErrors = validation.validationErrors.Count > 0 ? validation.validationErrors : null,
-            invalidImportLines = invalidImportLines.Count > 0 ? invalidImportLines : null,
-            deckText = SafeExportDeckText(persisted)
-        };
+        return tcs.Task.GetAwaiter().GetResult();
     }
 
     public static object UpdateDeck(string body)

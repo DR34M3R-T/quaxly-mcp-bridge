@@ -874,26 +874,27 @@ internal static class BoardSerializer
         var result = new List<string>();
         if (entity is null) return result;
 
-        var seen = new HashSet<(string type, string source, int val)>();
+        var seen = new HashSet<(string type, string source, int val, int tag)>();
 
         void AddEffect(AppliedStatusEffect e, string? polarity)
         {
             var t = NormalizeEffectType(e.statusEffect.ToString());
             if (IsCosmeticEffectType(t)) return;
             var src = string.IsNullOrWhiteSpace(e.actionName) ? string.Empty : e.actionName.Trim();
-            if (!seen.Add((t, src, e.intVal))) return;
+            int tagInt = e.statusEffect is SpecialConditionEffect sceForTag ? (int)sceForTag.effectTag : 0;
+            if (!seen.Add((t, src, e.intVal, tagInt))) return;
 
             string? valPart = null;
-            if (string.Equals(t, "SpecialConditionEffect", StringComparison.Ordinal) && e.intVal > 0)
+            if (e.statusEffect is SpecialConditionEffect sce)
             {
-                valPart = (SpecialConditionType)e.intVal switch
+                valPart = sce.effectTag switch
                 {
-                    SpecialConditionType.BURN => "Burned",
-                    SpecialConditionType.POISON => "Poisoned",
-                    SpecialConditionType.CONFUSION => "Confused",
-                    SpecialConditionType.PARALYZE => "Paralyzed",
-                    SpecialConditionType.SLEEP => "Asleep",
-                    _ => Math.Abs(e.intVal).ToString()
+                    SpecialConditionEffect.EffectTag.Poison => "Poisoned",
+                    SpecialConditionEffect.EffectTag.Burn => "Burned",
+                    SpecialConditionEffect.EffectTag.Paralyze => "Paralyzed",
+                    SpecialConditionEffect.EffectTag.Confuse => "Confused",
+                    SpecialConditionEffect.EffectTag.Sleep => "Asleep",
+                    _ => e.intVal != 0 ? Math.Abs(e.intVal).ToString() : null
                 };
             }
             else if (e.intVal != 0)

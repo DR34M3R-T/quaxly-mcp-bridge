@@ -146,7 +146,7 @@ internal sealed class LocalHttpServer
                         break;
                     }
                     case "POST /decks/create":
-                        payload = RunOnMainThread(() => DeckMutationController.CreateDeck(body));
+                        payload = DeckMutationController.CreateDeck(body);
                         break;
                     case "POST /decks/update":
                         payload = RunOnMainThread(() => DeckMutationController.UpdateDeck(body));
