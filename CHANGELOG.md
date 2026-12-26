@@ -5,6 +5,14 @@ All notable changes to `Quaxly.McpBridge` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-12-26
+
+### Changed
+- `effects` 与 `playerEffects` 紧凑字符串改为 `[P]`（正面增益）/ `[N]`（负面限制）极性前缀 + 无符号数值 `Val`（`"[P|N] Source: Type Val (Duration)"`），统一 `ModifyDamage`、`ModifyRetreat`、`ModifyHP` 的语义方向（如 `"[P] [Ability] Diamond Coat: ModifyDamage 30"`、`"[N] Gravity Gemstone: ModifyRetreat 1"`、`"[N] Mind Bend: SpecialConditionEffect Confused"`）。
+
+### Fixed
+- `self.playerEffects` / `opponent.playerEffects` 接入 `MatchManager.myPlayerInfo` / `opPlayerInfo` 的 `posStatusEffects` / `negsStatusEffects`，修复 `Budew`（`Itchy Pollen` 封物品）与 `Fezandipiti ex`（`Flip the Script` 每回合一次）等玩家级状态缺失的问题。
+
 ## [0.2.0] - 2026-12-26
 
 ### Added
