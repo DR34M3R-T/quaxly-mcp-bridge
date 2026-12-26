@@ -5,6 +5,20 @@ All notable changes to `Quaxly.McpBridge` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-26
+
+### Added
+- 新增 `POST /match/return-lobby`（`ReturnToLobbyController`）：支持令牌锁并发保护、超时取消防死锁、自动跳过 `MatchResultsScreenOverlay` 结算页与关闭残留 `RewardOverlaysController` 奖励弹窗。
+- 新增收藏查询与卡组 CRUD（`DeckMutationController`）：`GET /collection`（基于 `DeckValidationManager.IsCardValidForGameMode` 输出干净的 `formats: ["std","exp","tt"]`）、`POST /decks/create`（异步等待 `SaveDecksToServiceAsync` 返回真实服务端 Base64 `deckId` 与 `setActiveSuccess`）、`POST /decks/update`（改名 / 整表替换 / 增量 `add`/`remove`/`set`/`replace`，支持失败回滚与严格精确查找）、`POST /decks/delete`。
+- `GET /decks?includeCards=true`（小批量 `<= 3` 套、只读零副作用）及 `create`/`update` 统一返回 `playableModes`（`{ validRule, friendMatch, testDeck }`）与 `missingCards`（保留原有 `validStandard`/`validExpanded`）。
+- `ActionSelection` 选项新增 `damage` 与实时 `previewDamage`（如 `N's Zoroark ex` 的 `Night Joker` 复刻招式动态伤害预览）。
+
+### Changed
+- `DeckController.StartMatchmaking` 显式拒绝非 `Standard` 的 `Ranked` 队列，并在卡组仅因缺卡不可排位时给出明确提示（仍可用于 Test Deck / 好友战）。
+
+### Fixed
+- 修复 `SpecialConditionEffect` 误将 `e.intVal` 强转为 `SpecialConditionType` 的 Bug，改为读取 `sce.effectTag` 并保留伤害值（`Poisoned 10`、`Burned 20`、`Confused 30` 等，`Paralyzed`/`Asleep` 不带数值）。
+
 ## [0.2.1] - 2026-12-26
 
 ### Changed
