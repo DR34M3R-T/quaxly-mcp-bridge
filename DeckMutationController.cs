@@ -88,6 +88,10 @@ internal static class DeckMutationController
         var qTrim = hasQuery ? query!.Trim() : null;
         var normalizedFormat = NormalizeFormatFilter(formatFilter);
         var dvm = DeckValidationManager.instance;
+        if (!string.IsNullOrWhiteSpace(normalizedFormat) && dvm is null)
+        {
+            return new { ok = false, error = "DeckValidationManager is not initialized yet; cannot filter by format." };
+        }
         var filtered = new List<(CardDataRow row, int owned, bool exactMatch, List<string> formats)>();
 
         foreach (var row in seen.Values)
@@ -196,25 +200,29 @@ internal static class DeckMutationController
         }
 
         JObject json;
+        string? deckName;
+        string? deckText;
+        JObject? cardsObj;
+        bool setActive;
+        GameMode mode;
         try
         {
             json = string.IsNullOrWhiteSpace(body) ? new JObject() : JObject.Parse(body);
+            deckName = json.Value<string>("deckName")?.Trim();
+            deckText = json.Value<string>("deckText");
+            cardsObj = json["cards"] as JObject;
+            setActive = json["setActive"] is { Type: not JTokenType.Null } saTok && saTok.Value<bool>();
+            mode = ParseGameMode(json.Value<string>("gameMode"));
         }
         catch (Exception ex)
         {
             return new { ok = false, error = $"Invalid JSON: {ex.Message}" };
         }
 
-        var deckName = json.Value<string>("deckName")?.Trim();
         if (string.IsNullOrWhiteSpace(deckName))
         {
             return new { ok = false, error = "deckName is required." };
         }
-
-        var deckText = json.Value<string>("deckText");
-        var cardsObj = json["cards"] as JObject;
-        bool setActive = json["setActive"] is { Type: not JTokenType.Null } saTok && saTok.Value<bool>();
-        var mode = ParseGameMode(json.Value<string>("gameMode"));
 
         if (string.IsNullOrWhiteSpace(deckText) && cardsObj is null)
         {
@@ -289,12 +297,14 @@ internal static class DeckMutationController
                 inv.UpdateDeck(deck);
                 inv.SaveDecksToDisk(true);
 
+                Exception? saveErr = null;
                 try
                 {
                     await inv.SaveDecksToServiceAsync(true);
                 }
                 catch (Exception ex)
                 {
+                    saveErr = ex;
                     Metadata.Log.Error($"CreateDeck: SaveDecksToServiceAsync failed: {ex.Message}");
                 }
 
@@ -310,15 +320,30 @@ internal static class DeckMutationController
                         deck;
                 }
 
-                if (setActive && !string.IsNullOrEmpty(persisted.id))
+                if (saveErr is not null || string.IsNullOrEmpty(persisted.id))
                 {
-                    inv.SetActiveDeck(mode, persisted.id, success =>
+                    tcs.TrySetResult(new
                     {
-                        if (!success)
-                        {
-                            Metadata.Log.Error($"CreateDeck: SetActiveDeck failed for {persisted.id}");
-                        }
+                        ok = false,
+                        created = false,
+                        error = saveErr is not null
+                            ? $"Failed to sync new deck to server: {saveErr.Message}"
+                            : "Deck save completed without a valid server deckId."
                     });
+                    return;
+                }
+
+                bool? setActiveSuccess = null;
+                if (setActive)
+                {
+                    var activeTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    inv.SetActiveDeck(mode, persisted.id, success => activeTcs.TrySetResult(success));
+                    var finished = await Task.WhenAny(activeTcs.Task, Task.Delay(3000));
+                    setActiveSuccess = finished == activeTcs.Task && await activeTcs.Task;
+                    if (setActiveSuccess == false)
+                    {
+                        Metadata.Log.Error($"CreateDeck: SetActiveDeck failed or timed out for {persisted.id}");
+                    }
                 }
 
                 tcs.TrySetResult(new
@@ -328,6 +353,7 @@ internal static class DeckMutationController
                     deckId = persisted.id,
                     deckName = persisted.deckName,
                     size = persisted.size,
+                    setActiveSuccess,
                     playableModes = validation.playableModes,
                     missingCards = validation.missingCards.Count > 0 ? validation.missingCards : null,
                     validationErrors = validation.validationErrors.Count > 0 ? validation.validationErrors : null,

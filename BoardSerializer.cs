@@ -255,6 +255,43 @@ internal static class BoardSerializer
             : null;
     }
 
+    private static object SerializeActionSelection(
+        ActionSelection act,
+        MatchBoard board,
+        string? originCardEntityId,
+        string? originCard,
+        string? matchId)
+    {
+        var mm = SafeGetMatchManager();
+        var originCardInfo = TryGetCardInfo(mm, originCardEntityId);
+        return new
+        {
+            kind = "ActionSelection",
+            originCard,
+            options = act.options.Select((opt, idx) =>
+            {
+                var action = board.GetActionByGUID(opt.actionGUID);
+                var parentCe = board.GetEntityByID(opt.parentEntityID) as CardEntity;
+                var (printedDmg, _) = parentCe is not null
+                    ? CardInfoService.LookupActionMeta(parentCe, action?.actionName)
+                    : (null, false);
+                var previewDamage =
+                    FormatAttackPreviewDamage(originCardInfo, action, printedDmg) ??
+                    FormatAttackPreviewDamage(TryGetCardInfo(mm, opt.parentEntityID), action, printedDmg);
+                return new
+                {
+                    index = idx,
+                    actionGuid = ShortIdRegistry.ToActionShortId(matchId, opt.actionGUID),
+                    actionName = action?.actionName ?? opt.actionGUID,
+                    parentEntityId = ShortIdRegistry.ToEntityShortId(matchId, opt.parentEntityID),
+                    damage = printedDmg,
+                    previewDamage,
+                    isSelectable = opt.isSelectable
+                };
+            }).ToList()
+        };
+    }
+
     public static object? SerializeSelection(PlayerSelection sel, MatchBoard board, InputRequestOperation? activeOp = null, string? matchId = null, StateInformation? stateInfo = null)
     {
         var vs = sel.variableSelection;
@@ -274,34 +311,7 @@ internal static class BoardSerializer
                 selectionType = ts.selectionType.ToString(),
                 options = ts.options.Select((opt, idx) => new { index = idx, text = opt }).ToList()
             },
-            ActionSelection act => new
-            {
-                kind = "ActionSelection",
-                originCard,
-                options = act.options.Select((opt, idx) =>
-                {
-                    var mm = SafeGetMatchManager();
-                    var originCardInfo = TryGetCardInfo(mm, sel.originCardEntityID);
-                    var action = board.GetActionByGUID(opt.actionGUID);
-                    var parentCe = board.GetEntityByID(opt.parentEntityID) as CardEntity;
-                    var (printedDmg, _) = parentCe is not null
-                        ? CardInfoService.LookupActionMeta(parentCe, action?.actionName)
-                        : (null, false);
-                    var previewDamage =
-                        FormatAttackPreviewDamage(originCardInfo, action, printedDmg) ??
-                        FormatAttackPreviewDamage(TryGetCardInfo(mm, opt.parentEntityID), action, printedDmg);
-                    return new
-                    {
-                        index = idx,
-                        actionGuid = ShortIdRegistry.ToActionShortId(matchId, opt.actionGUID),
-                        actionName = action?.actionName ?? opt.actionGUID,
-                        parentEntityId = ShortIdRegistry.ToEntityShortId(matchId, opt.parentEntityID),
-                        damage = printedDmg,
-                        previewDamage,
-                        isSelectable = opt.isSelectable
-                    };
-                }).ToList()
-            },
+            ActionSelection act => SerializeActionSelection(act, board, sel.originCardEntityID, originCard, matchId),
             EntitySelection es => SerializeEntitySelection(activeOp, es, board, originCard, matchId, stateInfo, prompt),
             ReparentSelection rs => new
             {
@@ -898,15 +908,28 @@ internal static class BoardSerializer
             string? valPart = null;
             if (e.statusEffect is SpecialConditionEffect sce)
             {
-                valPart = sce.effectTag switch
+                var condLabel = sce.effectTag switch
                 {
                     SpecialConditionEffect.EffectTag.Poison => "Poisoned",
                     SpecialConditionEffect.EffectTag.Burn => "Burned",
                     SpecialConditionEffect.EffectTag.Paralyze => "Paralyzed",
                     SpecialConditionEffect.EffectTag.Confuse => "Confused",
                     SpecialConditionEffect.EffectTag.Sleep => "Asleep",
-                    _ => e.intVal != 0 ? Math.Abs(e.intVal).ToString() : null
+                    _ => null
                 };
+                if (condLabel is not null)
+                {
+                    bool hasDamageCounters = sce.effectTag is SpecialConditionEffect.EffectTag.Poison
+                        or SpecialConditionEffect.EffectTag.Burn
+                        or SpecialConditionEffect.EffectTag.Confuse;
+                    valPart = hasDamageCounters && e.intVal > 0
+                        ? $"{condLabel} {e.intVal * 10}"
+                        : condLabel;
+                }
+                else if (e.intVal != 0)
+                {
+                    valPart = Math.Abs(e.intVal).ToString();
+                }
             }
             else if (e.intVal != 0)
             {

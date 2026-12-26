@@ -75,6 +75,7 @@ internal static class ReturnToLobbyController
         if (!tcs.Task.Wait(TimeSpan.FromMilliseconds(timeoutMs + 3000)))
         {
             Volatile.Write(ref cancelled[0], true);
+            Interlocked.CompareExchange(ref _activeRunId, 0, runId);
             return new
             {
                 ok = false,
