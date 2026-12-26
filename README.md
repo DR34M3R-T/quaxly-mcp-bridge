@@ -12,8 +12,9 @@
   - 直接读取 `MatchManager` 与 `MatchBoard`，以单行 JSON（`Formatting.None` + `NullValueHandling.Ignore`）输出桌面信息，省略空集合与默认值。
   - **对局级短 ID（`ShortIdRegistry`）**：实体与动作分别映射为 `e1..eN`、`a1..aN`（保留盖牌奖赏卡 `PRIVATE0..N`），同时向后兼容完整 36 位 GUID。
   - **宝可梦紧凑签名与动态数值**：`hp` 与 `retreatCost` 输出实时有效值（偏离基础值时附带 `baseHp` / `baseRetreatCost`）；招式输出为 `"Name {Cost} Dmg* (->Preview) [aN]"`（`*` 表示带额外效果文本，`(->Preview)` 与动作 `previewDamage` 在实时预览与印刷值不同时附带）；特性输出为 `"[Ability] Name [aN]"` / `"[Passive] Name"` / `"[Triggered] Name"`（过滤 `<empty>` 占位），对方宝可梦省略 `[aN]` 与 `(->...)`。
-  - **手牌、效果与弃牌区压缩**：`self.hand` 采用紧凑字符串（`"eN:CardName"`，仅宝可梦附带 `[cardSourceId]`）；`effects` / `playerEffects` 合并客户端正/负面状态并输出为紧凑字符串（`"[P|N] Source: Type Val (Duration)"`，`[P]`/`[N]` 标明正负极性，`Val` 为无符号数值，覆盖宝可梦 `CardInfo` 与玩家级 `PlayerInfo` 状态，过滤纯视觉 VFX，异常状态语义化为 `Burned`/`Poisoned`/`Confused`/`Paralyzed`/`Asleep`）；弃牌堆与放逐区按 `{ cardName: count }` 聚合计数；`attach`/`evolve` 合法目标聚合为 `targetIds: [...]`。
-  - **本地化选择提示（`pendingSelection.prompt`）**：通过 `MatchLocalizationUtils` 解析 `plLocID` 暴露原生选卡提示语（覆盖 `TextSelection`、`EntitySelection`、`ReparentSelection`、`DamageSelection`），并在无来源换前场时自动兜底 `"Choose a new Active Pokémon"`。
+  - **手牌、效果与弃牌区压缩**：`self.hand` 采用紧凑字符串（`"eN:CardName"`，仅宝可梦附带 `[cardSourceId]`）；`effects` / `playerEffects` 合并客户端正/负面状态并输出为紧凑字符串（`"[P|N] Source: Type Val (Duration)"`，`[P]`/`[N]` 标明正负极性，`Val` 为无符号数值，覆盖宝可梦 `CardInfo` 与玩家级 `PlayerInfo` 状态，过滤纯视觉 VFX，异常状态读取 `SpecialConditionEffect.effectTag` 并保留伤害数值如 `Burned 20`/`Poisoned 10`/`Confused 30`/`Paralyzed`/`Asleep`）；弃牌堆与放逐区按 `{ cardName: count }` 聚合计数；`attach`/`evolve` 合法目标聚合为 `targetIds: [...]`。
+  - **本地化选择提示与复刻招式预览**：通过 `MatchLocalizationUtils` 解析 `plLocID` 暴露原生 `pendingSelection.prompt`（覆盖 `TextSelection`、`EntitySelection`、`ReparentSelection`、`DamageSelection`），并在无来源换前场时自动兜底 `"Choose a new Active Pokémon"`；`ActionSelection` 选项同步暴露印刷 `damage` 与实时 `previewDamage`（如 `Night Joker`）。
+- **赛后回大厅与卡组/收藏管理**：`ReturnToLobbyController` 自动跳过 `MatchResultsScreenOverlay` 结算页与关闭残留 `RewardOverlaysController` 奖励弹窗（令牌锁并发保护、超时防死锁）；`DeckMutationController` 支持收藏查询与卡组增/删/改，统一返回 `playableModes`（`{ validRule, friendMatch, testDeck }`）与 `missingCards`（绝不自动合卡，新建卡组等待服务端落库返回真实 Base64 `deckId`）。
 - **Battle Log 游标增量与即时事件白名单（`BattleLogTracker`）**：`/state?since=<seq>` 附带单行 `newEvents`（标签 `[T* OPP]` / `[T* ME]` / `[T* SYS]`），默认返回对手/系统事件并白名单放行我方高信息量即时结果（抽牌、拿奖赏、硬币正反、揭示），继续过滤己方主动打牌/贴能等已知动作。
 - **UI 与网络 100% 同步**：不模拟鼠标点击，而是直接调用客户端原生 `MatchUserOperations`、`InputRequestOperation` 与 `MulliganController` 完成流程，画面动画与弹窗关闭完全同步。
 
@@ -98,13 +99,13 @@ dotnet build Quaxly.McpBridge.csproj -c Release `
 | `/actions` | `GET` | 当前模式（`main` / `selection` / `wait`）及枚举出的合法动作或弹窗选项 |
 | `/action` | `POST` | 执行主阶段动作或提交弹窗答案 |
 | `/match/return-lobby` | `POST` | 跳过结算与奖励弹窗并返回大厅（支持可选 `timeoutMs` / `force`） |
-| `/decks` | `GET` | 获取卡组列表与当前出战卡组；支持 `?includeCards=true&deckId=...` 附带卡表详情 |
+| `/decks` | `GET` | 获取卡组列表与当前出战卡组；支持 `?includeCards=true&deckId=...` 附带卡表详情（小批量 `<=3` 套时附带 `playableModes` 与 `missingCards`，只读零副作用） |
 | `/decks/select` | `POST` | 按 `deckId` 或 `deckName` 切换指定赛制（`Standard`/`Expanded`/`TrainerTrials`）的出战卡组 |
 | `/decks/test` | `POST` | 对指定卡组（或当前出战卡组）发起离线 Test Deck 人机测试，支持可选 `aiDeckId`/`aiDeckName` |
-| `/decks/matchmaking` | `POST` | 选中卡组并进入在线匹配队列（支持 `gameplayType: "Ranked" \| "Casual"` 与 `gameMode`） |
-| `/collection` | `GET` | 查询玩家收藏与持有数量（`?query=&ids=&set=&format=&category=&ownedOnly=true&limit=30`） |
-| `/decks/create` | `POST` | 通过标准 PTCGL 卡表文本或 `cards` 字典新建并校验卡组（绝不自动合卡，返回缺卡清单） |
-| `/decks/update` | `POST` | 修改卡组（改名、整表替换或 `changes` 增量 `add`/`remove`/`set`/`replace`） |
+| `/decks/matchmaking` | `POST` | 选中卡组并进入在线匹配队列（支持 `gameplayType: "Ranked" \| "Casual"` 与 `gameMode`；`Ranked` 仅限 `Standard`，缺卡时返回明确提示） |
+| `/collection` | `GET` | 查询玩家收藏与持有数量（`?query=&ids=&set=&format=&category=&ownedOnly=true&limit=30`，返回 `formats: ["std","exp","tt"]`） |
+| `/decks/create` | `POST` | 通过标准 PTCGL 卡表文本或 `cards` 字典新建并校验卡组（等待服务端落库返回真实 Base64 `deckId`、`playableModes` 与 `missingCards`，绝不自动合卡） |
+| `/decks/update` | `POST` | 修改卡组（改名、整表替换或 `changes` 增量 `add`/`remove`/`set`/`replace`，支持失败回滚与严格精确查找，返回 `playableModes` 与 `missingCards`） |
 | `/decks/delete` | `POST` | 按精确 `deckId` 或精确 `deckName` 删除卡组 |
 | `/cards` | `GET` | 按需查询卡库完整卡效与招式文本（`?ids=...&names=...`，逗号分隔） |
 | `/debug/snapshot` | `GET` | 抓取当前 Unity 内部诊断标志位与完整局面快照（同时支持游戏内按 **`F9`** 快捷键写入 `%LOCALAPPDATA%\Quaxly.McpBridge\debug-snapshots.jsonl`） |
