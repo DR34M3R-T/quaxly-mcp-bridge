@@ -280,13 +280,24 @@ internal static class BoardSerializer
                 originCard,
                 options = act.options.Select((opt, idx) =>
                 {
+                    var mm = SafeGetMatchManager();
+                    var originCardInfo = TryGetCardInfo(mm, sel.originCardEntityID);
                     var action = board.GetActionByGUID(opt.actionGUID);
+                    var parentCe = board.GetEntityByID(opt.parentEntityID) as CardEntity;
+                    var (printedDmg, _) = parentCe is not null
+                        ? CardInfoService.LookupActionMeta(parentCe, action?.actionName)
+                        : (null, false);
+                    var previewDamage =
+                        FormatAttackPreviewDamage(originCardInfo, action, printedDmg) ??
+                        FormatAttackPreviewDamage(TryGetCardInfo(mm, opt.parentEntityID), action, printedDmg);
                     return new
                     {
                         index = idx,
                         actionGuid = ShortIdRegistry.ToActionShortId(matchId, opt.actionGUID),
                         actionName = action?.actionName ?? opt.actionGUID,
                         parentEntityId = ShortIdRegistry.ToEntityShortId(matchId, opt.parentEntityID),
+                        damage = printedDmg,
+                        previewDamage,
                         isSelectable = opt.isSelectable
                     };
                 }).ToList()
