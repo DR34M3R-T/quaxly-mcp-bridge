@@ -60,7 +60,7 @@ internal static class DeckController
         var list = ordered
             .Skip(skip)
             .Take(safePageSize)
-            .Select(d => SerializeDeck(d, activeStandardId, activeExpandedId, includeCards))
+            .Select(d => SerializeDeck(inv, d, activeStandardId, activeExpandedId, includeCards))
             .ToList();
 
         int remainingCount = Math.Max(0, totalCount - (skip + list.Count));
@@ -387,14 +387,42 @@ internal static class DeckController
                     return;
                 }
 
-                bool isValidForMode = mode switch
+                if (gameplayType == GameplayType.Ranked && mode != GameMode.Standard)
                 {
-                    GameMode.Standard => userDeck.valid,
-                    GameMode.Expanded => userDeck.validExpanded,
-                    _ => true
-                };
-                if (!isValidForMode)
+                    tcs.TrySetResult(new { ok = false, error = "Ranked matchmaking only supports Standard format." });
+                    return;
+                }
+
+                bool validOwned;
+                bool validIgnoreUnowned;
+                var dvm = DeckValidationManager.instance;
+                if (dvm is not null)
                 {
+                    validOwned = dvm.ValidateDeck(userDeck, mode, out _);
+                    validIgnoreUnowned = dvm.ValidateDeckIgnoreUnowned(userDeck, mode, out _);
+                }
+                else
+                {
+                    validOwned = mode switch
+                    {
+                        GameMode.Standard => userDeck.valid,
+                        GameMode.Expanded => userDeck.validExpanded,
+                        _ => true
+                    };
+                    validIgnoreUnowned = false;
+                }
+
+                if (!validOwned)
+                {
+                    if (validIgnoreUnowned)
+                    {
+                        tcs.TrySetResult(new
+                        {
+                            ok = false,
+                            error = $"Deck '{userDeck.deckName}' contains unowned cards and cannot enter {gameplayType} ({mode}), though it is playable in Test Deck and Friend Match."
+                        });
+                        return;
+                    }
                     tcs.TrySetResult(new { ok = false, error = $"Deck '{userDeck.deckName}' is not valid for {mode}." });
                     return;
                 }
@@ -506,20 +534,21 @@ internal static class DeckController
         return tcs.Task.GetAwaiter().GetResult();
     }
 
-    private static object SerializeDeck(DeckInfo d, string? activeStandardId, string? activeExpandedId, bool includeCards)
+    private static object SerializeDeck(PlayerInventoryManager inv, DeckInfo d, string? activeStandardId, string? activeExpandedId, bool includeCards)
     {
         if (includeCards)
         {
+            var validation = DeckMutationController.ValidateAndCheckOwnership(inv, d);
             return new
             {
                 id = d.id,
                 name = d.deckName,
                 size = d.size,
-                validStandard = d.valid,
-                validExpanded = d.validExpanded,
                 starred = d.starred ? (bool?)true : null,
                 isActiveStandard = d.id == activeStandardId ? (bool?)true : null,
                 isActiveExpanded = d.id == activeExpandedId ? (bool?)true : null,
+                playableModes = validation.playableModes,
+                missingCards = validation.missingCards.Count > 0 ? validation.missingCards : null,
                 cards = d.cards,
                 deckText = SafeExportDeckText(d)
             };

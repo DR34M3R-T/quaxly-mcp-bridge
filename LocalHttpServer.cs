@@ -106,6 +106,9 @@ internal sealed class LocalHttpServer
                     case "POST /action":
                         payload = RunOnMainThread(() => ActionExecutor.ExecuteAction(body));
                         break;
+                    case "POST /match/return-lobby":
+                        payload = ReturnToLobbyController.ReturnToLobby(body);
+                        break;
                     case "GET /decks":
                     {
                         bool includeCards = query.TryGetValue("includeCards", out var icVal) && bool.TryParse(icVal, out var parsedIc) && parsedIc;
@@ -127,6 +130,29 @@ internal sealed class LocalHttpServer
                         break;
                     case "POST /decks/matchmaking":
                         payload = DeckController.StartMatchmaking(body);
+                        break;
+                    case "GET /collection":
+                    {
+                        query.TryGetValue("query", out var qVal);
+                        var ids = query.TryGetValue("ids", out var idsVal)
+                            ? idsVal.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
+                            : Array.Empty<string>();
+                        query.TryGetValue("set", out var setVal);
+                        query.TryGetValue("format", out var fmtVal);
+                        query.TryGetValue("category", out var catVal);
+                        bool ownedOnly = !query.TryGetValue("ownedOnly", out var ooVal) || !bool.TryParse(ooVal, out var parsedOo) || parsedOo;
+                        int limit = query.TryGetValue("limit", out var limVal) && int.TryParse(limVal, out var parsedLim) ? parsedLim : 30;
+                        payload = RunOnMainThread(() => DeckMutationController.SearchCollectionPayload(qVal, ids, setVal, fmtVal, catVal, ownedOnly, limit));
+                        break;
+                    }
+                    case "POST /decks/create":
+                        payload = RunOnMainThread(() => DeckMutationController.CreateDeck(body));
+                        break;
+                    case "POST /decks/update":
+                        payload = RunOnMainThread(() => DeckMutationController.UpdateDeck(body));
+                        break;
+                    case "POST /decks/delete":
+                        payload = RunOnMainThread(() => DeckMutationController.DeleteDeck(body));
                         break;
                     case "GET /cards":
                     {
