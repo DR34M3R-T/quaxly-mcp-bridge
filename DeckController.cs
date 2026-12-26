@@ -57,10 +57,11 @@ internal static class DeckController
         int safePageSize = Math.Clamp(pageSize, 1, 50);
         int skip = (safePage - 1) * safePageSize;
 
-        var list = ordered
-            .Skip(skip)
-            .Take(safePageSize)
-            .Select(d => SerializeDeck(inv, d, activeStandardId, activeExpandedId, includeCards))
+        var pageDecks = ordered.Skip(skip).Take(safePageSize).ToList();
+        bool runValidation = includeCards && pageDecks.Count <= 3;
+
+        var list = pageDecks
+            .Select(d => SerializeDeck(inv, d, activeStandardId, activeExpandedId, includeCards, runValidation))
             .ToList();
 
         int remainingCount = Math.Max(0, totalCount - (skip + list.Count));
@@ -534,21 +535,46 @@ internal static class DeckController
         return tcs.Task.GetAwaiter().GetResult();
     }
 
-    private static object SerializeDeck(PlayerInventoryManager inv, DeckInfo d, string? activeStandardId, string? activeExpandedId, bool includeCards)
+    private static object SerializeDeck(
+        PlayerInventoryManager inv,
+        DeckInfo d,
+        string? activeStandardId,
+        string? activeExpandedId,
+        bool includeCards,
+        bool runValidation)
     {
         if (includeCards)
         {
-            var validation = DeckMutationController.ValidateAndCheckOwnership(inv, d);
+            if (runValidation)
+            {
+                var validation = DeckMutationController.ValidateAndCheckOwnership(inv, d, mutateDeck: false);
+                return new
+                {
+                    id = d.id,
+                    name = d.deckName,
+                    size = d.size,
+                    validStandard = d.valid,
+                    validExpanded = d.validExpanded,
+                    starred = d.starred ? (bool?)true : null,
+                    isActiveStandard = d.id == activeStandardId ? (bool?)true : null,
+                    isActiveExpanded = d.id == activeExpandedId ? (bool?)true : null,
+                    playableModes = validation.playableModes,
+                    missingCards = validation.missingCards.Count > 0 ? validation.missingCards : null,
+                    cards = d.cards,
+                    deckText = SafeExportDeckText(d)
+                };
+            }
+
             return new
             {
                 id = d.id,
                 name = d.deckName,
                 size = d.size,
+                validStandard = d.valid,
+                validExpanded = d.validExpanded,
                 starred = d.starred ? (bool?)true : null,
                 isActiveStandard = d.id == activeStandardId ? (bool?)true : null,
                 isActiveExpanded = d.id == activeExpandedId ? (bool?)true : null,
-                playableModes = validation.playableModes,
-                missingCards = validation.missingCards.Count > 0 ? validation.missingCards : null,
                 cards = d.cards,
                 deckText = SafeExportDeckText(d)
             };

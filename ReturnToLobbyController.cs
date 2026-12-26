@@ -7,7 +7,8 @@ namespace Quaxly.McpBridge;
 
 internal static class ReturnToLobbyController
 {
-    private static int _inProgress;
+    private static int _activeRunId;
+    private static int _nextRunId;
 
     public static object ReturnToLobby(string body)
     {
@@ -16,7 +17,9 @@ internal static class ReturnToLobbyController
             return new { ok = false, returnedToLobby = false, error = "UnityMainThreadDispatcher is not initialized." };
         }
 
-        if (Interlocked.CompareExchange(ref _inProgress, 1, 0) != 0)
+        int runId = Interlocked.Increment(ref _nextRunId);
+        if (runId <= 0) runId = 1;
+        if (Interlocked.CompareExchange(ref _activeRunId, runId, 0) != 0)
         {
             return new { ok = false, returnedToLobby = false, error = "Return-to-lobby is already in progress." };
         }
@@ -28,66 +31,75 @@ internal static class ReturnToLobbyController
             if (!string.IsNullOrWhiteSpace(body))
             {
                 var json = JObject.Parse(body);
-                if (json["timeoutMs"] is not null)
+                if (json["timeoutMs"] is { Type: not JTokenType.Null } timeoutTok)
                 {
-                    timeoutMs = Math.Clamp(json.Value<int>("timeoutMs"), 3000, 60000);
+                    timeoutMs = Math.Clamp(timeoutTok.Value<int>(), 3000, 60000);
                 }
-                if (json["force"] is not null)
+                if (json["force"] is { Type: not JTokenType.Null } forceTok)
                 {
-                    force = json.Value<bool>("force");
+                    force = forceTok.Value<bool>();
                 }
             }
         }
         catch (Exception ex)
         {
-            Interlocked.Exchange(ref _inProgress, 0);
+            Interlocked.CompareExchange(ref _activeRunId, 0, runId);
             return new { ok = false, returnedToLobby = false, error = $"Invalid JSON: {ex.Message}" };
         }
 
+        var cancelled = new bool[1];
+        var tcs = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
+
         try
         {
-            var tcs = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
-
             UnityMainThreadDispatcher.Instance().Enqueue(() =>
             {
                 try
                 {
-                    UnityMainThreadDispatcher.Instance().StartCoroutine(ReturnToLobbyRoutine(timeoutMs, force, tcs));
+                    UnityMainThreadDispatcher.Instance().StartCoroutine(
+                        ReturnToLobbyRoutine(runId, cancelled, timeoutMs, force, tcs));
                 }
                 catch (Exception ex)
                 {
-                    Interlocked.Exchange(ref _inProgress, 0);
+                    Interlocked.CompareExchange(ref _activeRunId, 0, runId);
                     tcs.TrySetResult(new { ok = false, returnedToLobby = false, error = ex.Message });
                 }
             });
-
-            if (!tcs.Task.Wait(TimeSpan.FromMilliseconds(timeoutMs + 3000)))
-            {
-                Interlocked.Exchange(ref _inProgress, 0);
-                return new
-                {
-                    ok = false,
-                    returnedToLobby = false,
-                    timedOut = true,
-                    error = "Timed out waiting for client to return to lobby."
-                };
-            }
-
-            return tcs.Task.GetAwaiter().GetResult();
         }
         catch (Exception ex)
         {
-            Interlocked.Exchange(ref _inProgress, 0);
+            Interlocked.CompareExchange(ref _activeRunId, 0, runId);
             return new { ok = false, returnedToLobby = false, error = ex.Message };
         }
-        finally
+
+        if (!tcs.Task.Wait(TimeSpan.FromMilliseconds(timeoutMs + 3000)))
         {
-            Interlocked.Exchange(ref _inProgress, 0);
+            Volatile.Write(ref cancelled[0], true);
+            return new
+            {
+                ok = false,
+                returnedToLobby = false,
+                timedOut = true,
+                error = "Timed out waiting for client to return to lobby."
+            };
         }
+
+        return tcs.Task.GetAwaiter().GetResult();
     }
 
-    private static IEnumerator ReturnToLobbyRoutine(int timeoutMs, bool force, TaskCompletionSource<object> tcs)
+    private static IEnumerator ReturnToLobbyRoutine(
+        int runId,
+        bool[] cancelled,
+        int timeoutMs,
+        bool force,
+        TaskCompletionSource<object> tcs)
     {
+        void Finish(object payload)
+        {
+            Interlocked.CompareExchange(ref _activeRunId, 0, runId);
+            tcs.TrySetResult(payload);
+        }
+
         var showingField = AccessTools.Field(typeof(MatchResultsScreenOverlay), "showing");
         var beganField = AccessTools.Field(typeof(MatchResultsScreenOverlay), "beganTransitionToMainMenu");
         var callbackField = AccessTools.Field(typeof(MatchResultsScreenOverlay), "_returnPostMatchCallback");
@@ -100,8 +112,8 @@ internal static class ReturnToLobbyController
         int dismissedRewards = 0;
         bool continuedResultsOverlay = false;
         long? firstOverlaySeenMs = null;
+        long? lastContinueAttemptMs = null;
 
-        // Initial safety check (must run outside try/catch around yield).
         try
         {
             var mm = BoardSerializer.SafeGetMatchManager();
@@ -114,27 +126,24 @@ internal static class ReturnToLobbyController
                 bool isGameOver = match.gameOver || (board?.isGameOver == true);
                 if (!isGameOver && initialOverlay is null && !force)
                 {
-                    tcs.TrySetResult(new
+                    Finish(new
                     {
                         ok = false,
                         returnedToLobby = false,
                         error = "Match is still in progress (gameOver is false). Finish or concede first, or pass force=true."
                     });
-                    Interlocked.Exchange(ref _inProgress, 0);
                     yield break;
                 }
             }
         }
         catch (Exception ex)
         {
-            tcs.TrySetResult(new { ok = false, returnedToLobby = false, error = ex.Message });
-            Interlocked.Exchange(ref _inProgress, 0);
+            Finish(new { ok = false, returnedToLobby = false, error = ex.Message });
             yield break;
         }
 
-        while (sw.ElapsedMilliseconds < timeoutMs)
+        while (sw.ElapsedMilliseconds < timeoutMs && !Volatile.Read(ref cancelled[0]))
         {
-            bool lobbyReady = false;
             bool closedReward = false;
             bool finishNow = false;
             object? finishPayload = null;
@@ -144,7 +153,6 @@ internal static class ReturnToLobbyController
             {
                 if (BoardSerializer.IsLobbyReady())
                 {
-                    lobbyReady = true;
                     var roc = UnityEngine.Object.FindFirstObjectByType<RewardOverlaysController>();
                     if (roc is not null && roc.activeOverlay is not null)
                     {
@@ -200,7 +208,10 @@ internal static class ReturnToLobbyController
                             }
 
                             firstOverlaySeenMs ??= sw.ElapsedMilliseconds;
-                            if (sw.ElapsedMilliseconds - firstOverlaySeenMs.Value >= 600)
+                            bool canRetryContinue = !lastContinueAttemptMs.HasValue ||
+                                                    sw.ElapsedMilliseconds - lastContinueAttemptMs.Value >= 3000;
+                            if (sw.ElapsedMilliseconds - firstOverlaySeenMs.Value >= 600 &&
+                                (!continuedResultsOverlay || canRetryContinue))
                             {
                                 if (callbackField is not null &&
                                     callbackField.GetValue(overlay) is null &&
@@ -212,6 +223,7 @@ internal static class ReturnToLobbyController
 
                                 continueMethod?.Invoke(overlay, null);
                                 continuedResultsOverlay = true;
+                                lastContinueAttemptMs = sw.ElapsedMilliseconds;
                                 Metadata.Log.Info("ReturnToLobby: invoked MatchResultsScreenOverlay.Continue().");
                             }
                         }
@@ -225,36 +237,23 @@ internal static class ReturnToLobbyController
 
             if (fatalError is not null)
             {
-                tcs.TrySetResult(new { ok = false, returnedToLobby = false, error = fatalError });
-                Interlocked.Exchange(ref _inProgress, 0);
+                Finish(new { ok = false, returnedToLobby = false, error = fatalError });
                 yield break;
             }
 
             if (finishNow && finishPayload is not null)
             {
-                tcs.TrySetResult(finishPayload);
-                Interlocked.Exchange(ref _inProgress, 0);
+                Finish(finishPayload);
                 yield break;
             }
 
             firstTick = false;
-            if (closedReward)
-            {
-                yield return new UnityEngine.WaitForSeconds(0.5f);
-            }
-            else if (lobbyReady)
-            {
-                yield return new UnityEngine.WaitForSeconds(0.25f);
-            }
-            else
-            {
-                yield return new UnityEngine.WaitForSeconds(0.25f);
-            }
+            yield return new UnityEngine.WaitForSeconds(closedReward ? 0.5f : 0.25f);
         }
 
-        tcs.TrySetResult(new
+        Finish(new
         {
-            ok = true,
+            ok = false,
             returnedToLobby = false,
             timedOut = true,
             inLobby = BoardSerializer.IsLobbyReady(),
@@ -262,6 +261,5 @@ internal static class ReturnToLobbyController
             dismissedRewards,
             continuedResultsOverlay
         });
-        Interlocked.Exchange(ref _inProgress, 0);
     }
 }

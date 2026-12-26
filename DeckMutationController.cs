@@ -86,7 +86,9 @@ internal static class DeckMutationController
         }
 
         var qTrim = hasQuery ? query!.Trim() : null;
-        var filtered = new List<(CardDataRow row, int owned, bool exactMatch)>();
+        var normalizedFormat = NormalizeFormatFilter(formatFilter);
+        var dvm = DeckValidationManager.instance;
+        var filtered = new List<(CardDataRow row, int owned, bool exactMatch, List<string> formats)>();
 
         foreach (var row in seen.Values)
         {
@@ -113,14 +115,17 @@ internal static class DeckMutationController
                 }
             }
 
-            if (!string.IsNullOrWhiteSpace(formatFilter))
+            var formats = new List<string>();
+            if (dvm is not null)
             {
-                var ff = formatFilter.Trim();
-                if (string.IsNullOrEmpty(row.CardFormatString) ||
-                    row.CardFormatString.IndexOf(ff, StringComparison.OrdinalIgnoreCase) < 0)
-                {
-                    continue;
-                }
+                if (SafeIsCardValidForMode(dvm, GameMode.Standard, row)) formats.Add("std");
+                if (SafeIsCardValidForMode(dvm, GameMode.Expanded, row)) formats.Add("exp");
+                if (SafeIsCardValidForMode(dvm, GameMode.TrainerTrials, row)) formats.Add("tt");
+            }
+
+            if (!string.IsNullOrWhiteSpace(normalizedFormat) && !formats.Contains(normalizedFormat))
+            {
+                continue;
             }
 
             if (!string.IsNullOrWhiteSpace(categoryFilter))
@@ -148,7 +153,7 @@ internal static class DeckMutationController
             bool exact = qTrim is not null &&
                          (string.Equals(row.EnglishCardName, qTrim, StringComparison.OrdinalIgnoreCase) ||
                           string.Equals(row.LocalizedCardName, qTrim, StringComparison.OrdinalIgnoreCase));
-            filtered.Add((row, owned, exact));
+            filtered.Add((row, owned, exact, formats));
         }
 
         var ordered = filtered
@@ -168,7 +173,7 @@ internal static class DeckMutationController
                 setId = x.row.CardSet?.SetCode,
                 displayNumber = x.row.DisplayCardNumber,
                 regulation = x.row.RegulationsSymbol,
-                format = x.row.CardFormatString,
+                formats = x.formats.Count > 0 ? x.formats : null,
                 tag = CardInfoService.GetCardTagBySourceId(x.row.CardID),
                 owned = x.owned
             })
@@ -209,7 +214,7 @@ internal static class DeckMutationController
 
         var deckText = json.Value<string>("deckText");
         var cardsObj = json["cards"] as JObject;
-        bool setActive = json.Value<bool?>("setActive") ?? false;
+        bool setActive = json["setActive"] is { Type: not JTokenType.Null } saTok && saTok.Value<bool>();
         var mode = ParseGameMode(json.Value<string>("gameMode"));
 
         if (string.IsNullOrWhiteSpace(deckText) && cardsObj is null)
@@ -244,17 +249,22 @@ internal static class DeckMutationController
             cards = cards
         };
 
-        // Copy default cosmetics from an existing deck so UI renders cleanly.
+        // Snapshot existing deck IDs and copy default cosmetics so UI renders cleanly.
+        var beforeIds = new HashSet<string>(StringComparer.Ordinal);
         try
         {
             var existing = new Dictionary<string, DeckInfo>();
             inv.GetCachedDecks(ref existing);
-            var sample = existing?.Values.FirstOrDefault(d => !string.IsNullOrEmpty(d.deckBox));
-            if (sample is not null)
+            if (existing is not null)
             {
-                deck.deckBox = sample.deckBox;
-                deck.sleeve = sample.sleeve;
-                deck.coin = sample.coin;
+                foreach (var key in existing.Keys) beforeIds.Add(key);
+                var sample = existing.Values.FirstOrDefault(d => !string.IsNullOrEmpty(d.deckBox));
+                if (sample is not null)
+                {
+                    deck.deckBox = sample.deckBox;
+                    deck.sleeve = sample.sleeve;
+                    deck.coin = sample.coin;
+                }
             }
         }
         catch
@@ -262,14 +272,34 @@ internal static class DeckMutationController
             // optional cosmetic defaults
         }
 
-        var validation = ValidateAndCheckOwnership(inv, deck);
+        var validation = ValidateAndCheckOwnership(inv, deck, mutateDeck: true);
+        DeckInfo persisted = deck;
 
         try
         {
             inv.SaveDeck(deck);
+
+            // CollectionHelper may re-encode deck.id (e.g. UUID -> Base64); resolve actual cached key.
+            var afterDecks = new Dictionary<string, DeckInfo>();
+            inv.GetCachedDecks(ref afterDecks);
+            if (afterDecks is not null)
+            {
+                persisted =
+                    afterDecks.Values.FirstOrDefault(d => !string.IsNullOrEmpty(d.id) && !beforeIds.Contains(d.id)) ??
+                    afterDecks.Values.FirstOrDefault(d => string.Equals(d.DeckGuid, guid, StringComparison.OrdinalIgnoreCase)) ??
+                    afterDecks.Values.LastOrDefault(d => string.Equals(d.deckName, deck.deckName, StringComparison.OrdinalIgnoreCase)) ??
+                    deck;
+            }
+
             if (setActive)
             {
-                inv.SetActiveDeck(mode, deck.id, null);
+                inv.SetActiveDeck(mode, persisted.id, success =>
+                {
+                    if (!success)
+                    {
+                        Metadata.Log.Error($"CreateDeck: SetActiveDeck failed for {persisted.id}");
+                    }
+                });
             }
         }
         catch (Exception ex)
@@ -281,14 +311,14 @@ internal static class DeckMutationController
         {
             ok = true,
             created = true,
-            deckId = deck.id,
-            deckName = deck.deckName,
-            size = deck.size,
+            deckId = persisted.id,
+            deckName = persisted.deckName,
+            size = persisted.size,
             playableModes = validation.playableModes,
             missingCards = validation.missingCards.Count > 0 ? validation.missingCards : null,
             validationErrors = validation.validationErrors.Count > 0 ? validation.validationErrors : null,
             invalidImportLines = invalidImportLines.Count > 0 ? invalidImportLines : null,
-            deckText = SafeExportDeckText(deck)
+            deckText = SafeExportDeckText(persisted)
         };
     }
 
@@ -310,8 +340,8 @@ internal static class DeckMutationController
             return new { ok = false, error = $"Invalid JSON: {ex.Message}" };
         }
 
-        var deckId = json.Value<string>("deckId");
-        var deckName = json.Value<string>("deckName");
+        var deckId = json.Value<string>("deckId")?.Trim();
+        var deckName = json.Value<string>("deckName")?.Trim();
         var newName = json.Value<string>("newName")?.Trim();
         var deckText = json.Value<string>("deckText");
         var cardsObj = json["cards"] as JObject;
@@ -319,14 +349,54 @@ internal static class DeckMutationController
 
         if (string.IsNullOrWhiteSpace(deckId) && string.IsNullOrWhiteSpace(deckName))
         {
-            return new { ok = false, error = "Provide deckId or deckName to locate the deck." };
+            return new { ok = false, error = "Provide exact deckId or exact deckName to locate the deck." };
         }
 
         var rawDecks = new Dictionary<string, DeckInfo>();
         inv.GetCachedDecks(ref rawDecks);
         var decks = rawDecks ?? new Dictionary<string, DeckInfo>();
 
-        if (!TryFindDeck(decks, deckId, deckName, out var deck) || deck is null)
+        DeckInfo? deck = null;
+        if (!string.IsNullOrWhiteSpace(deckId))
+        {
+            decks.TryGetValue(deckId, out deck);
+        }
+        else if (!string.IsNullOrWhiteSpace(deckName))
+        {
+            var exactMatches = decks.Values
+                .Where(d => string.Equals(d.deckName, deckName, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (exactMatches.Count == 1)
+            {
+                deck = exactMatches[0];
+            }
+            else if (exactMatches.Count > 1)
+            {
+                return new
+                {
+                    ok = false,
+                    error = "Multiple decks share that exact name; pass deckId instead.",
+                    matches = exactMatches.Select(d => new { id = d.id, name = d.deckName }).ToList()
+                };
+            }
+            else
+            {
+                var partial = decks.Values
+                    .Where(d => !string.IsNullOrEmpty(d.deckName) &&
+                                d.deckName.IndexOf(deckName, StringComparison.OrdinalIgnoreCase) >= 0)
+                    .Take(5)
+                    .Select(d => new { id = d.id, name = d.deckName })
+                    .ToList();
+                return new
+                {
+                    ok = false,
+                    error = "No deck matched that exact name (refusing substring update for safety).",
+                    closeMatches = partial.Count > 0 ? partial : null
+                };
+            }
+        }
+
+        if (deck is null)
         {
             return new { ok = false, error = "Target deck not found." };
         }
@@ -364,7 +434,17 @@ internal static class DeckMutationController
             {
                 return new { ok = false, error = changeErr };
             }
+            if (updatedCards.Count == 0)
+            {
+                return new { ok = false, error = "Changes produced an empty deck (0 cards)." };
+            }
         }
+
+        // Snapshot cached fields so we can roll back if SaveDeck throws.
+        var origName = deck.deckName;
+        var origCards = deck.cards;
+        var origValid = deck.valid;
+        var origValidExpanded = deck.validExpanded;
 
         if (!string.IsNullOrWhiteSpace(newName))
         {
@@ -372,7 +452,7 @@ internal static class DeckMutationController
         }
         deck.cards = updatedCards;
 
-        var validation = ValidateAndCheckOwnership(inv, deck);
+        var validation = ValidateAndCheckOwnership(inv, deck, mutateDeck: true);
 
         try
         {
@@ -380,6 +460,10 @@ internal static class DeckMutationController
         }
         catch (Exception ex)
         {
+            deck.deckName = origName;
+            deck.cards = origCards;
+            deck.valid = origValid;
+            deck.validExpanded = origValidExpanded;
             return new { ok = false, error = $"Failed to update deck: {ex.Message}" };
         }
 
@@ -596,7 +680,20 @@ internal static class DeckMutationController
             var cardId = ch.Value<string>("cardId")?.Trim();
             var fromCardId = ch.Value<string>("fromCardId")?.Trim();
             var toCardId = ch.Value<string>("toCardId")?.Trim();
-            int? count = ch["count"] is not null ? ch.Value<int>("count") : (int?)null;
+            int? count = null;
+            var countTok = ch["count"];
+            if (countTok is not null && countTok.Type != JTokenType.Null)
+            {
+                try
+                {
+                    count = countTok.Value<int>();
+                }
+                catch
+                {
+                    error = $"changes[{i}]: count must be an integer.";
+                    return false;
+                }
+            }
 
             switch (op)
             {
@@ -715,7 +812,7 @@ internal static class DeckMutationController
         object playableModes,
         List<object> missingCards,
         List<string> validationErrors)
-        ValidateAndCheckOwnership(PlayerInventoryManager inv, DeckInfo deck)
+        ValidateAndCheckOwnership(PlayerInventoryManager inv, DeckInfo deck, bool mutateDeck = true)
     {
         bool validStandard = false;
         bool validStandardIgnoreUnowned = false;
@@ -763,7 +860,7 @@ internal static class DeckMutationController
             try
             {
                 validStandard = dvm.ValidateDeck(deck, GameMode.Standard, out var validPkg);
-                deck.valid = validStandard;
+                if (mutateDeck) deck.valid = validStandard;
                 if (validPkg.entries is not null)
                 {
                     foreach (var entry in validPkg.entries)
@@ -789,7 +886,7 @@ internal static class DeckMutationController
             try
             {
                 validExpanded = dvm.ValidateDeck(deck, GameMode.Expanded, out _);
-                deck.validExpanded = validExpanded;
+                if (mutateDeck) deck.validExpanded = validExpanded;
             }
             catch
             {
@@ -888,6 +985,30 @@ internal static class DeckMutationController
 
         found = null;
         return false;
+    }
+
+    private static string? NormalizeFormatFilter(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        return raw.Trim().ToLowerInvariant() switch
+        {
+            "std" or "standard" => "std",
+            "exp" or "expanded" => "exp",
+            "tt" or "trainertrials" or "trainer_trials" or "trainer-trials" => "tt",
+            _ => raw.Trim().ToLowerInvariant()
+        };
+    }
+
+    private static bool SafeIsCardValidForMode(DeckValidationManager dvm, GameMode mode, CardDataRow row)
+    {
+        try
+        {
+            return dvm.IsCardValidForGameMode(mode, row);
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static GameMode ParseGameMode(string? modeStr)
