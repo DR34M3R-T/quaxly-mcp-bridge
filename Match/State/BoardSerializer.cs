@@ -1,5 +1,5 @@
 using MatchLogic;
-using Quaxly.McpBridge.Decks;
+using Quaxly.McpBridge.Cards;
 using Quaxly.McpBridge.Diagnostics;
 using Quaxly.McpBridge.Match.Lifecycle;
 using Quaxly.McpBridge.Match.Selection;

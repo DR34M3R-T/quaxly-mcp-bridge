@@ -1,7 +1,7 @@
 using System.Text.RegularExpressions;
 using CardDatabase.DataAccess;
 
-namespace Quaxly.McpBridge.Decks;
+namespace Quaxly.McpBridge.Cards;
 
 internal static class CardInfoService
 {

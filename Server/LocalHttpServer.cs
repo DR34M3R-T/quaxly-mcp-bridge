@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using Newtonsoft.Json;
+using Quaxly.McpBridge.Cards;
 using Quaxly.McpBridge.Decks;
 using Quaxly.McpBridge.Diagnostics;
 using Quaxly.McpBridge.Match.Actions;
@@ -75,7 +76,7 @@ internal sealed class LocalHttpServer
                 }
 
                 var route = path.Split('?')[0];
-                var query = ParseQueryString(path);
+                var query = QueryStringParser.Parse(path);
                 object payload;
                 int statusCode = 200;
 
@@ -124,11 +125,11 @@ internal sealed class LocalHttpServer
                         bool? validStandard = query.TryGetValue("validStandard", out var vsVal) && bool.TryParse(vsVal, out var parsedVs)
                             ? parsedVs
                             : (bool?)null;
-                        payload = RunOnMainThread(() => DeckController.GetDecksPayload(includeCards, filterDeckId, filterDeckName, page, pageSize, validStandard));
+                        payload = RunOnMainThread(() => DeckQuery.GetDecksPayload(includeCards, filterDeckId, filterDeckName, page, pageSize, validStandard));
                         break;
                     }
                     case "POST /decks/select":
-                        payload = DeckController.SelectDeck(body);
+                        payload = DeckQuery.SelectDeck(body);
                         break;
                     case "POST /decks/test":
                         payload = MatchLauncher.StartTestDeck(body);
@@ -147,17 +148,17 @@ internal sealed class LocalHttpServer
                         query.TryGetValue("category", out var catVal);
                         bool ownedOnly = !query.TryGetValue("ownedOnly", out var ooVal) || !bool.TryParse(ooVal, out var parsedOo) || parsedOo;
                         int limit = query.TryGetValue("limit", out var limVal) && int.TryParse(limVal, out var parsedLim) ? parsedLim : 30;
-                        payload = RunOnMainThread(() => DeckMutationController.SearchCollectionPayload(qVal, ids, setVal, fmtVal, catVal, ownedOnly, limit));
+                        payload = RunOnMainThread(() => CollectionService.SearchCollectionPayload(qVal, ids, setVal, fmtVal, catVal, ownedOnly, limit));
                         break;
                     }
                     case "POST /decks/create":
-                        payload = DeckMutationController.CreateDeck(body);
+                        payload = DeckMutation.CreateDeck(body);
                         break;
                     case "POST /decks/update":
-                        payload = RunOnMainThread(() => DeckMutationController.UpdateDeck(body));
+                        payload = RunOnMainThread(() => DeckMutation.UpdateDeck(body));
                         break;
                     case "POST /decks/delete":
-                        payload = RunOnMainThread(() => DeckMutationController.DeleteDeck(body));
+                        payload = RunOnMainThread(() => DeckMutation.DeleteDeck(body));
                         break;
                     case "GET /cards":
                     {
@@ -309,23 +310,5 @@ internal sealed class LocalHttpServer
         stream.Write(headerBytes, 0, headerBytes.Length);
         stream.Write(bodyBytes, 0, bodyBytes.Length);
         stream.Flush();
-    }
-
-    private static Dictionary<string, string> ParseQueryString(string path)
-    {
-        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var qIndex = path.IndexOf('?');
-        if (qIndex < 0 || qIndex >= path.Length - 1) return result;
-
-        var query = path.Substring(qIndex + 1);
-        foreach (var part in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
-        {
-            var eqIndex = part.IndexOf('=');
-            if (eqIndex <= 0) continue;
-            var key = Uri.UnescapeDataString(part.Substring(0, eqIndex).Replace('+', ' '));
-            var value = Uri.UnescapeDataString(part.Substring(eqIndex + 1).Replace('+', ' '));
-            result[key] = value;
-        }
-        return result;
     }
 }

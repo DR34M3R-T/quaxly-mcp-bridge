@@ -68,7 +68,7 @@ internal static class MatchLauncher
 
         if (!string.IsNullOrWhiteSpace(deckId) || !string.IsNullOrWhiteSpace(deckName))
         {
-            if (!DeckController.TryFindDeck(decks, deckId, deckName, out userDeck) || userDeck is null)
+            if (!DeckHelpers.TryFindDeck(decks, deckId, deckName, out userDeck, allowSubstringFallback: true) || userDeck is null)
             {
                 errorResult = ApiResult.Fail(notFoundError);
                 return false;
@@ -106,7 +106,7 @@ internal static class MatchLauncher
         var aiDeckId = json.Value<string>("aiDeckId");
         var aiDeckName = json.Value<string>("aiDeckName");
         var enableTimers = json.Value<bool?>("enableTimers") ?? false;
-        var mode = DeckController.ParseGameMode(json.Value<string>("gameMode"));
+        var mode = DeckHelpers.ParseGameMode(json.Value<string>("gameMode"));
 
         var tcs = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
         string? resolvedDeckId = null;
@@ -126,7 +126,7 @@ internal static class MatchLauncher
 
                 if (!string.IsNullOrWhiteSpace(aiDeckId) || !string.IsNullOrWhiteSpace(aiDeckName))
                 {
-                    if (!DeckController.TryFindDeck(decks, aiDeckId, aiDeckName, out var aiDeck) || aiDeck is null)
+                    if (!DeckHelpers.TryFindDeck(decks, aiDeckId, aiDeckName, out var aiDeck, allowSubstringFallback: true) || aiDeck is null)
                     {
                         tcs.TrySetResult(ApiResult.Fail("Requested AI deck not found."));
                         return;
@@ -216,7 +216,7 @@ internal static class MatchLauncher
 
         var deckId = json.Value<string>("deckId");
         var deckName = json.Value<string>("deckName");
-        var mode = DeckController.ParseGameMode(json.Value<string>("gameMode"));
+        var mode = DeckHelpers.ParseGameMode(json.Value<string>("gameMode"));
         var gameplayTypeStr = json.Value<string>("gameplayType");
         var gameplayType = GameplayType.Ranked;
         if (!string.IsNullOrWhiteSpace(gameplayTypeStr))

@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 using MatchLogic;
-using Quaxly.McpBridge.Decks;
+using Quaxly.McpBridge.Cards;
 using Quaxly.McpBridge.Match.Lifecycle;
 using Quaxly.McpBridge.Match.State;
 using RainierClientSDK;

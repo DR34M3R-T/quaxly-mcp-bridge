@@ -1,5 +1,5 @@
 using MatchLogic;
-using Quaxly.McpBridge.Decks;
+using Quaxly.McpBridge.Cards;
 using RainierClientSDK;
 
 namespace Quaxly.McpBridge.Match.State;

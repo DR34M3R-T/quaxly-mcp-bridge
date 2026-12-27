@@ -1,10 +1,10 @@
 using MatchLogic;
-using Newtonsoft.Json.Linq;
+using Quaxly.McpBridge.Cards;
 using SharedSDKUtils;
 
 namespace Quaxly.McpBridge.Decks;
 
-internal static class DeckController
+internal static class DeckQuery
 {
     public static object GetDecksPayload(
         bool includeCards,
@@ -92,19 +92,14 @@ internal static class DeckController
             return new { ok = false, error = "UnityMainThreadDispatcher is not initialized." };
         }
 
-        JObject json;
-        try
+        if (!DeckHelpers.TryParseJsonBody(body, out var json, out var jsonErr))
         {
-            json = string.IsNullOrWhiteSpace(body) ? new JObject() : JObject.Parse(body);
-        }
-        catch (Exception ex)
-        {
-            return new { ok = false, error = $"Invalid JSON: {ex.Message}" };
+            return new { ok = false, error = jsonErr };
         }
 
         var deckId = json.Value<string>("deckId");
         var deckName = json.Value<string>("deckName");
-        var mode = ParseGameMode(json.Value<string>("gameMode"));
+        var mode = DeckHelpers.ParseGameMode(json.Value<string>("gameMode"));
 
         var tcs = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -120,9 +115,9 @@ internal static class DeckController
                 }
 
                 var rawDecks = new Dictionary<string, DeckInfo>();
-        inv.GetCachedDecks(ref rawDecks);
+                inv.GetCachedDecks(ref rawDecks);
                 var decks = rawDecks ?? new Dictionary<string, DeckInfo>();
-                if (!TryFindDeck(decks, deckId, deckName, out var deck) || deck is null)
+                if (!DeckHelpers.TryFindDeck(decks, deckId, deckName, out var deck, allowSubstringFallback: true) || deck is null)
                 {
                     tcs.TrySetResult(new { ok = false, error = "Deck not found. Call GET /decks to inspect available IDs and names." });
                     return;
@@ -166,7 +161,7 @@ internal static class DeckController
         {
             if (runValidation)
             {
-                var validation = DeckMutationController.ValidateAndCheckOwnership(inv, d, mutateDeck: false);
+                var validation = DeckValidator.ValidateAndCheckOwnership(inv, d, mutateDeck: false);
                 return new
                 {
                     id = d.id,
@@ -180,7 +175,7 @@ internal static class DeckController
                     playableModes = validation.playableModes,
                     missingCards = validation.missingCards.Count > 0 ? validation.missingCards : null,
                     cards = d.cards,
-                    deckText = SafeExportDeckText(d)
+                    deckText = DeckHelpers.SafeExportDeckText(d)
                 };
             }
 
@@ -195,7 +190,7 @@ internal static class DeckController
                 isActiveStandard = d.id == activeStandardId ? (bool?)true : null,
                 isActiveExpanded = d.id == activeExpandedId ? (bool?)true : null,
                 cards = d.cards,
-                deckText = SafeExportDeckText(d)
+                deckText = DeckHelpers.SafeExportDeckText(d)
             };
         }
 
@@ -249,50 +244,5 @@ internal static class DeckController
         }
 
         return result;
-    }
-
-    private static string? SafeExportDeckText(DeckInfo d)
-    {
-        try
-        {
-            return DeckImportDataManager.instance?.DeckImportInfo?.ExportDeckToText(d);
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
-    internal static bool TryFindDeck(Dictionary<string, DeckInfo> decks, string? deckId, string? deckName, out DeckInfo? found)
-    {
-        if (!string.IsNullOrWhiteSpace(deckId) && decks.TryGetValue(deckId, out found))
-        {
-            return true;
-        }
-
-        if (!string.IsNullOrWhiteSpace(deckName))
-        {
-            found = decks.Values.FirstOrDefault(d => string.Equals(d.deckName, deckName, StringComparison.OrdinalIgnoreCase));
-            if (found is not null) return true;
-
-            found = decks.Values.FirstOrDefault(d =>
-                !string.IsNullOrEmpty(d.deckName) &&
-                d.deckName.IndexOf(deckName, StringComparison.OrdinalIgnoreCase) >= 0);
-            if (found is not null) return true;
-        }
-
-        found = null;
-        return false;
-    }
-
-    internal static GameMode ParseGameMode(string? modeStr)
-    {
-        if (!string.IsNullOrWhiteSpace(modeStr) &&
-            Enum.TryParse<GameMode>(modeStr, true, out var mode) &&
-            mode != GameMode.NONE)
-        {
-            return mode;
-        }
-        return GameMode.Standard;
     }
 }
