@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net9.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <HostDir Condition="'$(HostDir)' == ''">..\..\..\Quaxly.DesktopHost\bin\Release\netstandard2.1</HostDir>
+    <ManagedDir Condition="'$(ManagedDir)' == ''">C:\Program Files (x86)\Pokemon Trading Card Game Live\Pokemon TCG Live_Data\Managed</ManagedDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Quaxly.McpBridge.csproj" />
+    <Reference Include="Newtonsoft.Json">
+      <HintPath>$(ManagedDir)\Newtonsoft.Json.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+  </ItemGroup>
+</Project>

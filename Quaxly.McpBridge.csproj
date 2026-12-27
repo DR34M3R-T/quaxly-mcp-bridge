@@ -8,6 +8,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <DefaultItemExcludes>$(DefaultItemExcludes);tests\**</DefaultItemExcludes>
     <HostDir Condition="'$(HostDir)' == ''">..\Quaxly.DesktopHost\bin\Release\netstandard2.1</HostDir>
     <ManagedDir Condition="'$(ManagedDir)' == ''">C:\Program Files (x86)\Pokemon Trading Card Game Live\Pokemon TCG Live_Data\Managed</ManagedDir>
   </PropertyGroup>

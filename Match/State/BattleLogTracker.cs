@@ -114,7 +114,7 @@ internal static class BattleLogTracker
         }
     }
 
-    private static bool IsHighSignalSelfEvent(BattleLogEventRecord e)
+    internal static bool IsHighSignalSelfEvent(BattleLogEventRecord e)
     {
         var act = e.actionType;
         if (!string.IsNullOrEmpty(act) &&
@@ -386,7 +386,7 @@ internal static class BattleLogTracker
         _ => "system"
     };
 
-    private static string CleanText(string? primary, string? fallback)
+    internal static string CleanText(string? primary, string? fallback)
     {
         var raw = !string.IsNullOrWhiteSpace(primary) ? primary : fallback;
         if (string.IsNullOrWhiteSpace(raw)) return string.Empty;

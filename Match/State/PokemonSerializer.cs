@@ -64,7 +64,11 @@ internal static class PokemonSerializer
         }
 
         if (!hasAny) return null;
+        return FormatPreviewDamageRange(minVal, maxVal, anyFlipUntil, printedDmg);
+    }
 
+    internal static string? FormatPreviewDamageRange(int minVal, int maxVal, bool anyFlipUntil, string? printedDmg)
+    {
         bool hasVarSymbol = !string.IsNullOrEmpty(printedDmg) &&
                             (printedDmg.Contains('+') || printedDmg.Contains('x') || printedDmg.Contains('×') || printedDmg.Contains('-'));
 

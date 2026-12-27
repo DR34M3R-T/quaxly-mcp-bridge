@@ -209,7 +209,7 @@ internal static class EntityHelper
         return new EntitySummary { entityId = shortId, type = ent?.GetType().Name ?? "Unknown" };
     }
 
-    private static string NormalizeEffectType(string rawType)
+    internal static string NormalizeEffectType(string rawType)
     {
         const string prefix = "MatchLogic.";
         return rawType.StartsWith(prefix, StringComparison.Ordinal)
@@ -217,7 +217,7 @@ internal static class EntityHelper
             : rawType;
     }
 
-    private static bool IsCosmeticEffectType(string shortType) =>
+    internal static bool IsCosmeticEffectType(string shortType) =>
         shortType is "VFXEffect" or "PassiveVisualEffect" or "EvolveEffects";
 
     public static List<string> SerializeEntityEffects(

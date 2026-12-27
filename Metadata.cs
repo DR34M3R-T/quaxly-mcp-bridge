@@ -1,4 +1,7 @@
+using System.Runtime.CompilerServices;
 using Quaxly.PatchRuntime.Log;
+
+[assembly: InternalsVisibleTo("Quaxly.McpBridge.Tests")]
 
 namespace Quaxly.McpBridge;
 
