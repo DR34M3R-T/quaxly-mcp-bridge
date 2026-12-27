@@ -3,7 +3,7 @@ using MatchLogic;
 using Newtonsoft.Json.Linq;
 using SharedSDKUtils;
 
-namespace Quaxly.McpBridge;
+namespace Quaxly.McpBridge.Decks;
 
 internal static class DeckMutationController
 {

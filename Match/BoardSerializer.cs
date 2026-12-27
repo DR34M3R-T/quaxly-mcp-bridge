@@ -1,8 +1,10 @@
 using System.Text.RegularExpressions;
 using MatchLogic;
+using Quaxly.McpBridge.Decks;
+using Quaxly.McpBridge.Diagnostics;
 using RainierClientSDK;
 
-namespace Quaxly.McpBridge;
+namespace Quaxly.McpBridge.Match;
 
 internal static class BoardSerializer
 {
@@ -739,23 +741,6 @@ internal static class BoardSerializer
         }
 
         return null;
-    }
-
-    private static object DescribeEntityCompact(MatchBoard board, string entityId)
-    {
-        var ent = board.GetEntityByID(entityId);
-        if (ent is CardEntity ce)
-        {
-            return new
-            {
-                entityId = ce.entityID,
-                cardSourceId = ce.cardSourceID,
-                cardName = ce.cardName,
-                pos = ce.currentGamePos.ToString(),
-                tag = CardInfoService.GetCardTag(ce)
-            };
-        }
-        return new { entityId, type = ent?.GetType().Name ?? "Unknown" };
     }
 
     private static object DescribeEntity(MatchBoard board, string entityId, string? matchId)

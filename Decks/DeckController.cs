@@ -1,8 +1,9 @@
 using MatchLogic;
 using Newtonsoft.Json.Linq;
+using Quaxly.McpBridge.Match;
 using SharedSDKUtils;
 
-namespace Quaxly.McpBridge;
+namespace Quaxly.McpBridge.Decks;
 
 internal static class DeckController
 {

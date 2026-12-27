@@ -2,8 +2,11 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using Newtonsoft.Json;
+using Quaxly.McpBridge.Decks;
+using Quaxly.McpBridge.Diagnostics;
+using Quaxly.McpBridge.Match;
 
-namespace Quaxly.McpBridge;
+namespace Quaxly.McpBridge.Server;
 
 internal sealed class LocalHttpServer
 {

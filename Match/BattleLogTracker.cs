@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 using HarmonyLib;
 using _Rainier.Scripts.BattleLog;
 
-namespace Quaxly.McpBridge;
+namespace Quaxly.McpBridge.Match;
 
 internal static class BattleLogTracker
 {

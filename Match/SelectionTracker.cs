@@ -1,7 +1,7 @@
 using System.Reflection;
 using HarmonyLib;
 
-namespace Quaxly.McpBridge;
+namespace Quaxly.McpBridge.Match;
 
 internal static class SelectionTracker
 {

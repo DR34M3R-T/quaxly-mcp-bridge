@@ -1,8 +1,9 @@
 using MatchLogic;
 using Newtonsoft.Json;
+using Quaxly.McpBridge.Decks;
 using RainierClientSDK;
 
-namespace Quaxly.McpBridge;
+namespace Quaxly.McpBridge.Match;
 
 internal sealed class ActionRequest
 {

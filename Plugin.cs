@@ -1,4 +1,7 @@
 using HarmonyLib;
+using Quaxly.McpBridge.Diagnostics;
+using Quaxly.McpBridge.Match;
+using Quaxly.McpBridge.Server;
 using Quaxly.PatchRuntime;
 using Quaxly.PatchRuntime.Config;
 

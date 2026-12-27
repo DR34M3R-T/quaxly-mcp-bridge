@@ -2,7 +2,7 @@ using System.Text.RegularExpressions;
 using CardDatabase.DataAccess;
 using MatchLogic;
 
-namespace Quaxly.McpBridge;
+namespace Quaxly.McpBridge.Decks;
 
 internal static class CardInfoService
 {

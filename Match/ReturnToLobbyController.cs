@@ -3,7 +3,7 @@ using System.Diagnostics;
 using HarmonyLib;
 using Newtonsoft.Json.Linq;
 
-namespace Quaxly.McpBridge;
+namespace Quaxly.McpBridge.Match;
 
 internal static class ReturnToLobbyController
 {

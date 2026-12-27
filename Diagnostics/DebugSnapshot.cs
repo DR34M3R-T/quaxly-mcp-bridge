@@ -1,8 +1,9 @@
 using System.Runtime.InteropServices;
 using Newtonsoft.Json;
+using Quaxly.McpBridge.Match;
 using RainierClientSDK;
 
-namespace Quaxly.McpBridge;
+namespace Quaxly.McpBridge.Diagnostics;
 
 internal static class DebugSnapshot
 {
