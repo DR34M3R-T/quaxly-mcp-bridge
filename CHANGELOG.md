@@ -5,6 +5,16 @@ All notable changes to `Quaxly.McpBridge` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.1] - 2026-12-28
+
+### Changed
+- 源码按语义重组为 `Server/`、`Cards/`、`Decks/`、`Diagnostics/`、`Match/{Actions,Lifecycle,Selection,State}/` 及 `ClientContext`。
+- 全量收敛 129 处匿名类型为强类型 DTO（`*Models.cs`），`Release` 产物 `Quaxly.McpBridge.dll` 由 245 KB 瘦身至 173 KB。
+- 合并重复卡组辅助逻辑并清理未使用死代码。
+
+### Added
+- 新增离线单元测试工程 `tests/Quaxly.McpBridge.Tests/`（覆盖 `Server`、`Cards`、`Decks`、`Match` 纯逻辑与 DTO 契约）。
+
 ## [0.3.0] - 2026-12-26
 
 ### Added
