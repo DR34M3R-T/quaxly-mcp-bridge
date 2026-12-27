@@ -3,7 +3,7 @@ using System.Diagnostics;
 using HarmonyLib;
 using Newtonsoft.Json.Linq;
 
-namespace Quaxly.McpBridge.Match;
+namespace Quaxly.McpBridge.Match.Lifecycle;
 
 internal static class ReturnToLobbyController
 {
@@ -117,7 +117,7 @@ internal static class ReturnToLobbyController
 
         try
         {
-            var mm = BoardSerializer.SafeGetMatchManager();
+            var mm = ClientContext.SafeGetMatchManager();
             var match = mm?.currentMatch;
             var board = GameReflect.GetBoardState(match);
             var initialOverlay = UnityEngine.Object.FindFirstObjectByType<MatchResultsScreenOverlay>();
@@ -152,7 +152,7 @@ internal static class ReturnToLobbyController
 
             try
             {
-                if (BoardSerializer.IsLobbyReady())
+                if (ClientContext.IsLobbyReady())
                 {
                     var roc = UnityEngine.Object.FindFirstObjectByType<RewardOverlaysController>();
                     if (roc is not null && roc.activeOverlay is not null)
@@ -182,7 +182,7 @@ internal static class ReturnToLobbyController
                                 returnedToLobby = true,
                                 inLobby = true,
                                 alreadyInLobby = firstTick && dismissedRewards == 0,
-                                sceneName = BoardSerializer.GetActiveSceneName(),
+                                sceneName = ClientContext.GetActiveSceneName(),
                                 dismissedRewards,
                                 continuedResultsOverlay
                             };
@@ -257,8 +257,8 @@ internal static class ReturnToLobbyController
             ok = false,
             returnedToLobby = false,
             timedOut = true,
-            inLobby = BoardSerializer.IsLobbyReady(),
-            sceneName = BoardSerializer.GetActiveSceneName(),
+            inLobby = ClientContext.IsLobbyReady(),
+            sceneName = ClientContext.GetActiveSceneName(),
             dismissedRewards,
             continuedResultsOverlay
         });

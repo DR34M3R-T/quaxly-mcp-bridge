@@ -1,50 +1,17 @@
 using MatchLogic;
 using Newtonsoft.Json;
-using Quaxly.McpBridge.Decks;
+using Quaxly.McpBridge.Match.Lifecycle;
+using Quaxly.McpBridge.Match.Selection;
+using Quaxly.McpBridge.Match.State;
 using RainierClientSDK;
 
-namespace Quaxly.McpBridge.Match;
-
-internal sealed class ActionRequest
-{
-    public string? type { get; set; }
-    public string? entityId { get; set; }
-    public string? targetEntityId { get; set; }
-    public string? targetPos { get; set; }
-    public string? actionGuid { get; set; }
-
-    // Selection answer fields
-    public int? selectedIndex { get; set; }
-    public List<string>? entityIds { get; set; }
-    public List<GroupSelectionRequest>? groupSelections { get; set; }
-    public List<ReparentTransfer>? transfers { get; set; }
-    public List<DamageAssignment>? damage { get; set; }
-    public bool? auto { get; set; }
-}
-
-internal sealed class GroupSelectionRequest
-{
-    public int groupIndex { get; set; }
-    public List<string>? entityIds { get; set; }
-}
-
-internal sealed class ReparentTransfer
-{
-    public string? entityId { get; set; }
-    public string? targetEntityId { get; set; }
-}
-
-internal sealed class DamageAssignment
-{
-    public string? entityId { get; set; }
-    public int newDamageCounters { get; set; }
-}
+namespace Quaxly.McpBridge.Match.Actions;
 
 internal static class ActionExecutor
 {
     public static object GetActionsPayload()
     {
-        var mm = BoardSerializer.SafeGetMatchManager();
+        var mm = ClientContext.SafeGetMatchManager();
         var match = mm?.currentMatch;
         var board = GameReflect.GetBoardState(match);
         if (mm is null || match is null || board is null)
@@ -60,7 +27,7 @@ internal static class ActionExecutor
             {
                 inMatch = true,
                 mode = "selection",
-                selection = BoardSerializer.SerializeSelection(activeSelection, board, activeOp, match.matchID)
+                selection = SelectionSerializer.SerializeSelection(activeSelection, board, activeOp, match.matchID)
             };
         }
 
@@ -70,7 +37,7 @@ internal static class ActionExecutor
             {
                 inMatch = true,
                 mode = "selection",
-                selection = BoardSerializer.SerializeMulliganConfirm()
+                selection = SelectionSerializer.SerializeMulliganConfirm()
             };
         }
 
@@ -164,7 +131,7 @@ internal static class ActionExecutor
                 });
             }
             bool isStadiumCard = card.cardSource?.cardFormat == CardFormat.TrainerStadium ||
-                                 string.Equals(CardInfoService.GetCardTag(card), "Stadium", StringComparison.Ordinal);
+                                 string.Equals(EntityHelper.GetCardTag(card), "Stadium", StringComparison.Ordinal);
             if (isStadiumCard && TryCan(() => MatchUserOperations.CanPlaceCard(card.entityID, BoardPos.BoardStadium, matchId, accountId, default)))
             {
                 list.Add(new
@@ -268,9 +235,9 @@ internal static class ActionExecutor
                     string? previewDamage = null;
                     if (isAttack && ReferenceEquals(poke, selfActive))
                     {
-                        var cardInfo = BoardSerializer.TryGetCardInfo(mm, poke.entityID);
-                        var (printedDmg, _) = CardInfoService.LookupActionMeta(poke, act.actionName);
-                        previewDamage = BoardSerializer.FormatAttackPreviewDamage(cardInfo, act, printedDmg);
+                        var cardInfo = EntityHelper.TryGetCardInfo(mm, poke.entityID);
+                        var (printedDmg, _) = EntityHelper.LookupActionMeta(poke, act.actionName);
+                        previewDamage = PokemonSerializer.FormatAttackPreviewDamage(cardInfo, act, printedDmg);
                     }
                     list.Add(new
                     {
@@ -375,7 +342,7 @@ internal static class ActionExecutor
             return new { ok = false, error = "Missing 'type' field." };
         }
 
-        var mm = BoardSerializer.SafeGetMatchManager();
+        var mm = ClientContext.SafeGetMatchManager();
         var match = mm?.currentMatch;
         if (mm is null || match is null)
         {
@@ -389,7 +356,7 @@ internal static class ActionExecutor
 
         if (string.Equals(req.type, "selection", StringComparison.OrdinalIgnoreCase))
         {
-            return ExecuteSelection(req, matchId);
+            return SelectionExecutor.ExecuteSelection(req, matchId);
         }
 
         var shortEnt = ShortIdRegistry.ToEntityShortId(matchId, req.entityId);
@@ -465,159 +432,6 @@ internal static class ActionExecutor
             default:
                 return new { ok = false, error = $"Unknown action type: {req.type}" };
         }
-    }
-
-    private static object ExecuteSelection(ActionRequest req, string matchId)
-    {
-        var activeOp = SelectionTracker.Current;
-        var activeSelection = GameReflect.GetSelectionRequest(activeOp);
-        if (activeOp is null || activeSelection is null)
-        {
-            if (SelectionTracker.IsMulliganOpen)
-            {
-                SelectionTracker.CloseMulliganIfOpen();
-                return new { ok = true, executed = "Selection resolved (MulliganConfirm)" };
-            }
-            return new { ok = false, error = "No active selection prompt right now." };
-        }
-
-        var answered = activeSelection.CopySelection();
-
-        if (req.auto == true)
-        {
-            answered.HandleTimeOutAutoSelection();
-        }
-        else
-        {
-            switch (answered.variableSelection)
-            {
-                case TextSelection ts:
-                    if (!req.selectedIndex.HasValue || req.selectedIndex.Value < 0 || req.selectedIndex.Value >= ts.options.Count)
-                        return new { ok = false, error = $"Invalid selectedIndex for TextSelection (0..{ts.options.Count - 1})" };
-                    ts.selectedIndex = req.selectedIndex.Value;
-                    break;
-
-                case ActionSelection act:
-                    if (!req.selectedIndex.HasValue || req.selectedIndex.Value < 0 || req.selectedIndex.Value >= act.options.Count)
-                        return new { ok = false, error = $"Invalid selectedIndex for ActionSelection (0..{act.options.Count - 1})" };
-                    act.selectedIndex = req.selectedIndex.Value;
-                    break;
-
-                case EntitySelection es:
-                    foreach (var group in es.selectionGroups)
-                    {
-                        group.selectedOptions.Clear();
-                    }
-
-                    if (req.groupSelections is { Count: > 0 })
-                    {
-                        foreach (var gs in req.groupSelections)
-                        {
-                            if (gs.groupIndex < 0 || gs.groupIndex >= es.selectionGroups.Count)
-                            {
-                                return new { ok = false, error = $"Invalid groupIndex: {gs.groupIndex}" };
-                            }
-                            var group = es.selectionGroups[gs.groupIndex];
-                            foreach (var rawId in gs.entityIds ?? new List<string>())
-                            {
-                                var id = ShortIdRegistry.ResolveEntityId(rawId) ?? rawId;
-                                var opt = group.validOptions.FirstOrDefault(o =>
-                                    string.Equals(o.entityID, id, StringComparison.Ordinal) &&
-                                    !group.selectedOptions.Contains(o.cardAddress));
-                                if (opt is null || group.selectedOptions.Count >= group.maxAmount)
-                                {
-                                    return new { ok = false, error = $"entityId {id} is not valid or exceeds limit in group {gs.groupIndex}" };
-                                }
-                                group.selectedOptions.Add(opt.cardAddress);
-                            }
-                        }
-                    }
-                    else
-                    {
-                        foreach (var rawId in req.entityIds ?? new List<string>())
-                        {
-                            var id = ShortIdRegistry.ResolveEntityId(rawId) ?? rawId;
-                            bool placed = false;
-                            foreach (var group in es.selectionGroups)
-                            {
-                                if (group.selectedOptions.Count >= group.maxAmount) continue;
-                                var opt = group.validOptions.FirstOrDefault(o =>
-                                    string.Equals(o.entityID, id, StringComparison.Ordinal) &&
-                                    !group.selectedOptions.Contains(o.cardAddress));
-                                if (opt is not null)
-                                {
-                                    group.selectedOptions.Add(opt.cardAddress);
-                                    placed = true;
-                                    break;
-                                }
-                            }
-                            if (!placed)
-                            {
-                                return new { ok = false, error = $"entityId {id} was not valid or exceeded group limits" };
-                            }
-                        }
-                    }
-                    break;
-
-                case ReparentSelection rs:
-                    var transfers = req.transfers ?? new List<ReparentTransfer>();
-                    foreach (var t in transfers)
-                    {
-                        var entId = ShortIdRegistry.ResolveEntityId(t.entityId);
-                        var tgtId = ShortIdRegistry.ResolveEntityId(t.targetEntityId);
-                        var opt = rs.reparentOptions.FirstOrDefault(o =>
-                            string.Equals(o.entityID, entId, StringComparison.Ordinal) &&
-                            string.IsNullOrEmpty(o.newParentEntityID));
-                        if (opt is null)
-                        {
-                            return new { ok = false, error = $"Reparent option not found for entityId={t.entityId}" };
-                        }
-                        opt.SetNewParentEntityID(tgtId ?? string.Empty);
-                    }
-                    break;
-
-                case DamageSelection ds:
-                    var assignments = req.damage ?? new List<DamageAssignment>();
-                    foreach (var a in assignments)
-                    {
-                        var entId = ShortIdRegistry.ResolveEntityId(a.entityId);
-                        var target = ds.finalDamageSelections.FirstOrDefault(f =>
-                            string.Equals(f.entityID, entId, StringComparison.Ordinal));
-                        if (target is null)
-                        {
-                            return new { ok = false, error = $"Damage target not found for entityId={a.entityId}" };
-                        }
-                        target.newDamageCounters = a.newDamageCounters;
-                    }
-                    break;
-
-                default:
-                    return new { ok = false, error = $"Unsupported selection type: {answered.variableSelection?.GetType().Name}" };
-            }
-        }
-
-        if (!answered.ValidateSelection())
-        {
-            return new { ok = false, error = "Selection failed MatchLogic ValidateSelection() constraint check." };
-        }
-
-        // Dismiss open Unity UI menu, invoke OnFinished with the original selectionRequest
-        // reference so InputRequestOperation completes cleanly, then send the answered
-        // selection via MatchUserOperations.SelectInput.
-        try
-        {
-            GameReflect.GetAssociatedMenu(activeOp)?.DismissSelectionMenuByInterrupt();
-        }
-        catch (Exception ex)
-        {
-            Metadata.Log.Warning($"DismissSelectionMenuByInterrupt warning: {ex.Message}");
-        }
-
-        GameReflect.InvokeOnFinished(activeOp, activeSelection);
-        SelectionTracker.ClearIfMatches(activeOp);
-        MatchUserOperations.SelectInput(answered, matchId);
-
-        return new { ok = true, executed = $"Selection resolved ({answered.variableSelection?.GetType().Name})" };
     }
 
     private static bool TryCan(Func<bool> check)

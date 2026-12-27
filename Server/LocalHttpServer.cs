@@ -4,7 +4,9 @@ using System.Text;
 using Newtonsoft.Json;
 using Quaxly.McpBridge.Decks;
 using Quaxly.McpBridge.Diagnostics;
-using Quaxly.McpBridge.Match;
+using Quaxly.McpBridge.Match.Actions;
+using Quaxly.McpBridge.Match.Lifecycle;
+using Quaxly.McpBridge.Match.State;
 
 namespace Quaxly.McpBridge.Server;
 
@@ -80,7 +82,7 @@ internal sealed class LocalHttpServer
                 switch ($"{method.ToUpperInvariant()} {route}")
                 {
                     case "GET /health":
-                        payload = RunOnMainThread(() => BoardSerializer.BuildHealthPayload());
+                        payload = RunOnMainThread(() => ClientContext.BuildHealthPayload());
                         break;
                     case "GET /poll":
                         payload = RunOnMainThread(() => BoardSerializer.BuildPollPayload());
@@ -129,10 +131,10 @@ internal sealed class LocalHttpServer
                         payload = DeckController.SelectDeck(body);
                         break;
                     case "POST /decks/test":
-                        payload = DeckController.StartTestDeck(body);
+                        payload = MatchLauncher.StartTestDeck(body);
                         break;
                     case "POST /decks/matchmaking":
-                        payload = DeckController.StartMatchmaking(body);
+                        payload = MatchLauncher.StartMatchmaking(body);
                         break;
                     case "GET /collection":
                     {

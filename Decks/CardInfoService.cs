@@ -1,6 +1,5 @@
 using System.Text.RegularExpressions;
 using CardDatabase.DataAccess;
-using MatchLogic;
 
 namespace Quaxly.McpBridge.Decks;
 
@@ -42,62 +41,6 @@ internal static class CardInfoService
         }
     }
 
-    public static (string? damage, bool hasEffect) LookupActionMeta(CardEntity ce, string? actionName)
-    {
-        if (string.IsNullOrWhiteSpace(actionName)) return (null, false);
-
-        if (TryLookupOnCard(ce.cardSourceID, actionName, out var dmg, out var hasEffect))
-        {
-            return (dmg, hasEffect);
-        }
-
-        if (ce.attachedTools is not null)
-        {
-            foreach (var tool in ce.attachedTools)
-            {
-                if (TryLookupOnCard(tool.cardSourceID, actionName, out dmg, out hasEffect))
-                {
-                    return (dmg, hasEffect);
-                }
-            }
-        }
-
-        return (null, false);
-    }
-
-    private static bool TryLookupOnCard(string? cardId, string actionName, out string? dmg, out bool hasEffect)
-    {
-        dmg = null;
-        hasEffect = false;
-
-        var row = TryGetCardRow(cardId);
-        if (row is null) return false;
-
-        try
-        {
-            var infos = row.GetActionInfos()?.ToList();
-            if (infos is null) return false;
-
-            foreach (var a in infos)
-            {
-                if (string.Equals(a.EnglishName, actionName, StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(a.LocalizedName, actionName, StringComparison.OrdinalIgnoreCase))
-                {
-                    dmg = string.IsNullOrWhiteSpace(a.Damage) ? null : a.Damage.Trim();
-                    var desc = !string.IsNullOrWhiteSpace(a.LocalizedDescription) ? a.LocalizedDescription : a.EnglishDescription;
-                    hasEffect = !string.IsNullOrWhiteSpace(StripRichText(desc));
-                    return true;
-                }
-            }
-        }
-        catch
-        {
-            // ignore DB lookup exceptions
-        }
-
-        return false;
-    }
-
     public static string ToShortTypeCode(string? rawType)
     {
         if (string.IsNullOrWhiteSpace(rawType)) return string.Empty;
@@ -119,118 +62,6 @@ internal static class CardInfoService
             "COLORLESS" => "C",
             _ => t
         };
-    }
-
-    public static string FormatEnergyToken(CardEntity energyCard)
-    {
-        bool isBasic = energyCard.cardSource?.cardFormat == CardFormat.BasicEnergy;
-        if (!isBasic)
-        {
-            var row = TryGetCardRow(energyCard.cardSourceID);
-            try
-            {
-                isBasic = row?.IsBasicEnergy() == true;
-            }
-            catch
-            {
-                // ignore
-            }
-        }
-
-        if (!isBasic)
-        {
-            var n = energyCard.cardName ?? string.Empty;
-            if (n.StartsWith("Basic ", StringComparison.OrdinalIgnoreCase) && n.EndsWith(" Energy", StringComparison.OrdinalIgnoreCase))
-            {
-                isBasic = true;
-            }
-        }
-
-        if (isBasic)
-        {
-            var firstType = energyCard.baseCardType?.FirstOrDefault().ToString();
-            if (!string.IsNullOrWhiteSpace(firstType) && firstType != "NONE")
-            {
-                return ToShortTypeCode(firstType);
-            }
-            var ev = energyCard.cardSource?.energyVal;
-            if (!string.IsNullOrWhiteSpace(ev))
-            {
-                return ToShortTypeCode(ev.Substring(0, 1));
-            }
-        }
-
-        return energyCard.cardName ?? energyCard.cardSourceID ?? "Energy";
-    }
-
-    public static string GetCardTag(CardEntity ce)
-    {
-        var fmt = ce.cardSource?.cardFormat;
-        if (fmt.HasValue && fmt.Value != CardFormat.NONE)
-        {
-            switch (fmt.Value)
-            {
-                case CardFormat.BasicEnergy:
-                    return "BasicEnergy";
-                case CardFormat.SpecialEnergy:
-                    return "SpecialEnergy";
-                case CardFormat.TrainerItem:
-                case CardFormat.TrainerItemPokemon:
-                    return "Item";
-                case CardFormat.TrainerSupporter:
-                    return "Supporter";
-                case CardFormat.TrainerTool:
-                    return "Tool";
-                case CardFormat.TrainerStadium:
-                    return "Stadium";
-                case CardFormat.Pokemon:
-                {
-                    var st = ce.cardSource?.cardStage.ToString();
-                    return string.IsNullOrWhiteSpace(st) || st == "NONE" ? "Pokemon" : st;
-                }
-            }
-        }
-
-        var row = TryGetCardRow(ce.cardSourceID);
-        if (row is not null)
-        {
-            try
-            {
-                if (row.IsBasicEnergy()) return "BasicEnergy";
-                if (row.IsSpecialEnergy()) return "SpecialEnergy";
-                if (row.IsPokemonCard())
-                {
-                    var st = ce.cardSource?.cardStage.ToString();
-                    return string.IsNullOrWhiteSpace(st) || st == "NONE" ? "Pokemon" : st;
-                }
-                if (row.IsTrainerCard())
-                {
-                    if (ce.cardSource?.attachTargets?.Any(t => t.ToString().IndexOf("Tool", StringComparison.OrdinalIgnoreCase) >= 0) == true) return "Tool";
-                    if (ce.cardSource?.attachTargets?.Any(t => t.ToString().IndexOf("Stadium", StringComparison.OrdinalIgnoreCase) >= 0) == true ||
-                        ce.cardSource?.useActions?.Any(a => a.actionType == ActionType.Stadium) == true)
-                    {
-                        return "Stadium";
-                    }
-                    var cat = row.Category.ToString();
-                    if (cat.IndexOf("Tool", StringComparison.OrdinalIgnoreCase) >= 0) return "Tool";
-                    if (cat.IndexOf("Item", StringComparison.OrdinalIgnoreCase) >= 0) return "Item";
-                    if (cat.IndexOf("Supporter", StringComparison.OrdinalIgnoreCase) >= 0) return "Supporter";
-                    if (cat.IndexOf("Stadium", StringComparison.OrdinalIgnoreCase) >= 0) return "Stadium";
-                    return cat;
-                }
-            }
-            catch
-            {
-                // fallback below
-            }
-        }
-
-        var stage = ce.cardSource?.cardStage;
-        if (stage.HasValue && stage.Value != CardStage.NONE)
-        {
-            return stage.Value.ToString();
-        }
-        return "Card";
     }
 
     public static string GetCardNameBySourceId(string? cardSourceId)
@@ -439,7 +270,7 @@ internal static class CardInfoService
         return $"{row.EnglishCardName}|{row.CardStage}|{row.HP}|{actSig}";
     }
 
-    private static string StripRichText(string? raw)
+    internal static string StripRichText(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
         return RichTextTagRegex.Replace(raw, string.Empty).Trim();

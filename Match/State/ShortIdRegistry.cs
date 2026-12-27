@@ -1,4 +1,4 @@
-namespace Quaxly.McpBridge.Match;
+namespace Quaxly.McpBridge.Match.State;
 
 internal static class ShortIdRegistry
 {

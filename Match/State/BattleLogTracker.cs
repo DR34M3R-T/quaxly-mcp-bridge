@@ -1,9 +1,10 @@
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using HarmonyLib;
+using Quaxly.McpBridge.Match.Lifecycle;
 using _Rainier.Scripts.BattleLog;
 
-namespace Quaxly.McpBridge.Match;
+namespace Quaxly.McpBridge.Match.State;
 
 internal static class BattleLogTracker
 {
@@ -180,7 +181,7 @@ internal static class BattleLogTracker
 
     public static object BuildEventsPayload(int sinceSeq, bool includeSelf)
     {
-        EnsureMatch(BoardSerializer.SafeGetMatchManager()?.currentMatch?.matchID);
+        EnsureMatch(ClientContext.SafeGetMatchManager()?.currentMatch?.matchID);
         lock (Sync)
         {
             return new
@@ -319,7 +320,7 @@ internal static class BattleLogTracker
 
     private static void EnsureMatchScopeLocked()
     {
-        var matchId = BoardSerializer.SafeGetMatchManager()?.currentMatch?.matchID;
+        var matchId = ClientContext.SafeGetMatchManager()?.currentMatch?.matchID;
         if (!string.IsNullOrEmpty(matchId) && !string.Equals(matchId, _currentMatchId, StringComparison.Ordinal))
         {
             Events.Clear();
@@ -354,7 +355,7 @@ internal static class BattleLogTracker
     {
         try
         {
-            var mm = BoardSerializer.SafeGetMatchManager();
+            var mm = ClientContext.SafeGetMatchManager();
             var match = mm?.currentMatch;
             var board = GameReflect.GetBoardState(match);
             var isP1 = match?.isPlayer1 ?? true;

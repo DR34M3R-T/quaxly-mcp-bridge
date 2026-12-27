@@ -1,7 +1,8 @@
 using System.Reflection;
 using HarmonyLib;
+using Quaxly.McpBridge.Match.Lifecycle;
 
-namespace Quaxly.McpBridge.Match;
+namespace Quaxly.McpBridge.Match.Selection;
 
 internal static class SelectionTracker
 {
@@ -70,7 +71,7 @@ internal static class SelectionTracker
 
             try
             {
-                var mm = BoardSerializer.SafeGetMatchManager();
+                var mm = ClientContext.SafeGetMatchManager();
                 if (mm is not null && _mmMulliganOverlayField?.GetValue(mm) is MulliganDisplayOverlay overlay)
                 {
                     return overlay.isOpen;
@@ -181,7 +182,7 @@ internal static class SelectionTracker
     {
         try
         {
-            var mm = BoardSerializer.SafeGetMatchManager();
+            var mm = ClientContext.SafeGetMatchManager();
             if (mm is not null)
             {
                 if (_mmOverlayContainerField?.GetValue(mm) is ModalDrawerBuilder drawer)

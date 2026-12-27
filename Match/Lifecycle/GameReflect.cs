@@ -3,7 +3,7 @@ using HarmonyLib;
 using MatchLogic;
 using RainierClientSDK;
 
-namespace Quaxly.McpBridge.Match;
+namespace Quaxly.McpBridge.Match.Lifecycle;
 
 internal static class GameReflect
 {

@@ -1,6 +1,9 @@
 using System.Runtime.InteropServices;
 using Newtonsoft.Json;
-using Quaxly.McpBridge.Match;
+using Quaxly.McpBridge.Match.Actions;
+using Quaxly.McpBridge.Match.Lifecycle;
+using Quaxly.McpBridge.Match.Selection;
+using Quaxly.McpBridge.Match.State;
 using RainierClientSDK;
 
 namespace Quaxly.McpBridge.Diagnostics;
@@ -104,12 +107,12 @@ internal static class DebugSnapshot
 
     public static object CaptureSnapshot(string source, bool saveToHistory)
     {
-        var mm = BoardSerializer.SafeGetMatchManager();
+        var mm = ClientContext.SafeGetMatchManager();
         var match = mm?.currentMatch;
         var board = GameReflect.GetBoardState(match);
         bool inMatch = mm is not null && match is not null && board is not null;
-        string sceneName = BoardSerializer.GetActiveSceneName();
-        bool inLobby = !inMatch && BoardSerializer.IsLobbyReady();
+        string sceneName = ClientContext.GetActiveSceneName();
+        bool inLobby = !inMatch && ClientContext.IsLobbyReady();
 
         bool inMatchQueue = false;
         try { inMatchQueue = NetworkMatchController.inMatchQueue; } catch { }
