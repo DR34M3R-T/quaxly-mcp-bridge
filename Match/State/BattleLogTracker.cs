@@ -15,17 +15,26 @@ internal static class BattleLogTracker
         public int GetHashCode(object obj) => RuntimeHelpers.GetHashCode(obj);
     }
 
-    private sealed class BattleLogEventRecord
+    internal sealed class BattleLogEventRecord
     {
-        public int Seq { get; set; }
-        public int TurnNumber { get; set; }
-        public string? Phase { get; set; }
-        public string Kind { get; set; } = string.Empty;
-        public string Actor { get; set; } = "system";
-        public string? ActionType { get; set; }
-        public string Text { get; set; } = string.Empty;
-        public string? SubText { get; set; }
-        public string? ParentText { get; set; }
+        public int seq { get; set; }
+        public int turnNumber { get; set; }
+        public string? phase { get; set; }
+        public string kind { get; set; } = string.Empty;
+        public string actor { get; set; } = "system";
+        public string? actionType { get; set; }
+        public string text { get; set; } = string.Empty;
+        public string? subText { get; set; }
+        public string? parentText { get; set; }
+    }
+
+    private sealed class EventsPayload
+    {
+        public bool ok { get; set; }
+        public string? matchId { get; set; }
+        public int turnNumber { get; set; }
+        public int latestEventSeq { get; set; }
+        public List<BattleLogEventRecord> events { get; set; } = new();
     }
 
     private const int MaxEvents = 1000;
@@ -90,28 +99,16 @@ internal static class BattleLogTracker
         Metadata.Log.Info("BattleLogTracker Harmony patches applied.");
     }
 
-    public static List<object> GetEventsSince(int sinceSeq, bool includeSelf)
+    public static List<BattleLogEventRecord> GetEventsSince(int sinceSeq, bool includeSelf)
     {
         lock (Sync)
         {
-            var result = new List<object>();
+            var result = new List<BattleLogEventRecord>();
             foreach (var e in Events)
             {
-                if (e.Seq <= sinceSeq) continue;
-                if (!includeSelf && e.Actor == "self") continue;
-
-                result.Add(new
-                {
-                    seq = e.Seq,
-                    turnNumber = e.TurnNumber,
-                    phase = e.Phase,
-                    kind = e.Kind,
-                    actor = e.Actor,
-                    actionType = e.ActionType,
-                    text = e.Text,
-                    subText = e.SubText,
-                    parentText = e.ParentText
-                });
+                if (e.seq <= sinceSeq) continue;
+                if (!includeSelf && e.actor == "self") continue;
+                result.Add(e);
             }
             return result;
         }
@@ -119,7 +116,7 @@ internal static class BattleLogTracker
 
     private static bool IsHighSignalSelfEvent(BattleLogEventRecord e)
     {
-        var act = e.ActionType;
+        var act = e.actionType;
         if (!string.IsNullOrEmpty(act) &&
             (act.IndexOf("Draw", StringComparison.OrdinalIgnoreCase) >= 0 ||
              act.IndexOf("Prize", StringComparison.OrdinalIgnoreCase) >= 0 ||
@@ -130,7 +127,7 @@ internal static class BattleLogTracker
             return true;
         }
 
-        var txt = e.Text;
+        var txt = e.text;
         if (string.IsNullOrEmpty(txt)) return false;
         return txt.IndexOf("drew", StringComparison.OrdinalIgnoreCase) >= 0 ||
                txt.IndexOf("Prize", StringComparison.OrdinalIgnoreCase) >= 0 ||
@@ -148,14 +145,14 @@ internal static class BattleLogTracker
             var result = new List<string>();
             foreach (var e in Events)
             {
-                if (e.Seq <= sinceSeq) continue;
-                if (!includeSelf && e.Actor == "self" && !IsHighSignalSelfEvent(e)) continue;
-                if (e.Kind == "phase") continue;
+                if (e.seq <= sinceSeq) continue;
+                if (!includeSelf && e.actor == "self" && !IsHighSignalSelfEvent(e)) continue;
+                if (e.kind == "phase") continue;
 
-                var tag = e.Actor == "opponent" ? "OPP" : (e.Actor == "system" ? "SYS" : "ME");
-                var line = !string.IsNullOrWhiteSpace(e.SubText)
-                    ? $"[T{e.TurnNumber} {tag}] {e.Text} ({e.SubText})"
-                    : $"[T{e.TurnNumber} {tag}] {e.Text}";
+                var tag = e.actor == "opponent" ? "OPP" : (e.actor == "system" ? "SYS" : "ME");
+                var line = !string.IsNullOrWhiteSpace(e.subText)
+                    ? $"[T{e.turnNumber} {tag}] {e.text} ({e.subText})"
+                    : $"[T{e.turnNumber} {tag}] {e.text}";
                 result.Add(line);
             }
             return result.Count > 0 ? result : null;
@@ -184,7 +181,7 @@ internal static class BattleLogTracker
         EnsureMatch(ClientContext.SafeGetMatchManager()?.currentMatch?.matchID);
         lock (Sync)
         {
-            return new
+            return new EventsPayload
             {
                 ok = true,
                 matchId = _currentMatchId,
@@ -222,15 +219,15 @@ internal static class BattleLogTracker
 
             AppendEventLocked(new BattleLogEventRecord
             {
-                Seq = ++_seq,
-                TurnNumber = _currentTurn,
-                Phase = newPhase.BattlePhase.ToString(),
-                Kind = "phase",
-                Actor = PhaseToActor(newPhase.BattlePhase),
-                ActionType = null,
-                Text = text,
-                SubText = null,
-                ParentText = null
+                seq = ++_seq,
+                turnNumber = _currentTurn,
+                phase = newPhase.BattlePhase.ToString(),
+                kind = "phase",
+                actor = PhaseToActor(newPhase.BattlePhase),
+                actionType = null,
+                text = text,
+                subText = null,
+                parentText = null
             });
         }
     }
@@ -253,15 +250,15 @@ internal static class BattleLogTracker
                 {
                     AppendEventLocked(new BattleLogEventRecord
                     {
-                        Seq = ++_seq,
-                        TurnNumber = _currentTurn,
-                        Phase = parentPhase?.BattlePhase.ToString(),
-                        Kind = "main",
-                        Actor = InferActor(text, parentPhase),
-                        ActionType = entry.ActionType.ToString(),
-                        Text = text,
-                        SubText = null,
-                        ParentText = null
+                        seq = ++_seq,
+                        turnNumber = _currentTurn,
+                        phase = parentPhase?.BattlePhase.ToString(),
+                        kind = "main",
+                        actor = InferActor(text, parentPhase),
+                        actionType = entry.ActionType.ToString(),
+                        text = text,
+                        subText = null,
+                        parentText = null
                     });
                 }
 
@@ -306,15 +303,15 @@ internal static class BattleLogTracker
 
         AppendEventLocked(new BattleLogEventRecord
         {
-            Seq = ++_seq,
-            TurnNumber = _currentTurn,
-            Phase = phase?.BattlePhase.ToString(),
-            Kind = "sub",
-            Actor = InferActor(!string.IsNullOrEmpty(text) ? text : subText, phase),
-            ActionType = sub.ActionType.ToString(),
-            Text = text,
-            SubText = string.IsNullOrEmpty(subText) ? null : subText,
-            ParentText = parentText
+            seq = ++_seq,
+            turnNumber = _currentTurn,
+            phase = phase?.BattlePhase.ToString(),
+            kind = "sub",
+            actor = InferActor(!string.IsNullOrEmpty(text) ? text : subText, phase),
+            actionType = sub.ActionType.ToString(),
+            text = text,
+            subText = string.IsNullOrEmpty(subText) ? null : subText,
+            parentText = parentText
         });
     }
 

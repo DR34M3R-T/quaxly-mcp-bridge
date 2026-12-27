@@ -1,17 +1,94 @@
 using MatchLogic;
 using Newtonsoft.Json.Linq;
 using Quaxly.McpBridge.Decks;
+using Quaxly.McpBridge.Match.Actions;
 using SharedSDKUtils;
 
 namespace Quaxly.McpBridge.Match.Lifecycle;
 
 internal static class MatchLauncher
 {
+    private sealed class LaunchResult
+    {
+        public bool ok { get; set; }
+        public bool? started { get; set; }
+        public bool? pending { get; set; }
+        public bool? queued { get; set; }
+        public bool? inMatchQueue { get; set; }
+        public string? deckId { get; set; }
+        public string? deckName { get; set; }
+        public string? gameMode { get; set; }
+        public string? gameplayType { get; set; }
+        public string? message { get; set; }
+    }
+
+    private static bool TryResolveLobbyAndDeck(
+        GameMode mode,
+        string? deckId,
+        string? deckName,
+        string notFoundError,
+        bool checkQueue,
+        out PlayerInventoryManager? inv,
+        out Dictionary<string, DeckInfo> decks,
+        out DeckInfo? userDeck,
+        out ApiResult? errorResult)
+    {
+        inv = null;
+        decks = new Dictionary<string, DeckInfo>();
+        userDeck = null;
+
+        if (ClientContext.SafeGetMatchManager()?.currentMatch is not null)
+        {
+            errorResult = ApiResult.Fail("Already in an active match.");
+            return false;
+        }
+
+        if (checkQueue && NetworkMatchController.inMatchQueue)
+        {
+            errorResult = ApiResult.Fail("Already in matchmaking queue.");
+            return false;
+        }
+
+        if (!ClientContext.IsLobbyReady())
+        {
+            errorResult = ApiResult.Fail($"Client lobby is not ready yet (scene={ClientContext.GetActiveSceneName()}). Wait until GET /health reports inLobby=true.");
+            return false;
+        }
+
+        inv = PlayerInventoryManager.instance;
+        if (inv is null)
+        {
+            errorResult = ApiResult.Fail("PlayerInventoryManager is not available.");
+            return false;
+        }
+
+        var rawDecks = new Dictionary<string, DeckInfo>();
+        inv.GetCachedDecks(ref rawDecks);
+        decks = rawDecks ?? new Dictionary<string, DeckInfo>();
+
+        if (!string.IsNullOrWhiteSpace(deckId) || !string.IsNullOrWhiteSpace(deckName))
+        {
+            if (!DeckController.TryFindDeck(decks, deckId, deckName, out userDeck) || userDeck is null)
+            {
+                errorResult = ApiResult.Fail(notFoundError);
+                return false;
+            }
+        }
+        else if (!inv.TryGetActiveDeck(mode, out userDeck) || userDeck is null)
+        {
+            errorResult = ApiResult.Fail($"No active deck set for {mode}, and no deckId/deckName was provided.");
+            return false;
+        }
+
+        errorResult = null;
+        return true;
+    }
+
     public static object StartTestDeck(string body)
     {
         if (!UnityMainThreadDispatcher.Exists())
         {
-            return new { ok = false, error = "UnityMainThreadDispatcher is not initialized." };
+            return ApiResult.Fail("UnityMainThreadDispatcher is not initialized.");
         }
 
         JObject json;
@@ -21,7 +98,7 @@ internal static class MatchLauncher
         }
         catch (Exception ex)
         {
-            return new { ok = false, error = $"Invalid JSON: {ex.Message}" };
+            return ApiResult.Fail($"Invalid JSON: {ex.Message}");
         }
 
         var deckId = json.Value<string>("deckId");
@@ -38,45 +115,10 @@ internal static class MatchLauncher
         {
             try
             {
-                if (ClientContext.SafeGetMatchManager()?.currentMatch is not null)
+                if (!TryResolveLobbyAndDeck(mode, deckId, deckName, "Requested user deck not found.", checkQueue: false,
+                        out _, out var decks, out var userDeck, out var errorResult) || userDeck is null)
                 {
-                    tcs.TrySetResult(new { ok = false, error = "Already in an active match." });
-                    return;
-                }
-
-                if (!ClientContext.IsLobbyReady())
-                {
-                    tcs.TrySetResult(new
-                    {
-                        ok = false,
-                        error = $"Client lobby is not ready yet (scene={ClientContext.GetActiveSceneName()}). Wait until GET /health reports inLobby=true."
-                    });
-                    return;
-                }
-
-                var inv = PlayerInventoryManager.instance;
-                if (inv is null)
-                {
-                    tcs.TrySetResult(new { ok = false, error = "PlayerInventoryManager is not available." });
-                    return;
-                }
-
-                var rawDecks = new Dictionary<string, DeckInfo>();
-                inv.GetCachedDecks(ref rawDecks);
-                var decks = rawDecks ?? new Dictionary<string, DeckInfo>();
-
-                DeckInfo? userDeck = null;
-                if (!string.IsNullOrWhiteSpace(deckId) || !string.IsNullOrWhiteSpace(deckName))
-                {
-                    if (!DeckController.TryFindDeck(decks, deckId, deckName, out userDeck) || userDeck is null)
-                    {
-                        tcs.TrySetResult(new { ok = false, error = "Requested user deck not found." });
-                        return;
-                    }
-                }
-                else if (!inv.TryGetActiveDeck(mode, out userDeck) || userDeck is null)
-                {
-                    tcs.TrySetResult(new { ok = false, error = $"No active deck set for {mode}, and no deckId/deckName was provided." });
+                    tcs.TrySetResult(errorResult!);
                     return;
                 }
 
@@ -86,7 +128,7 @@ internal static class MatchLauncher
                 {
                     if (!DeckController.TryFindDeck(decks, aiDeckId, aiDeckName, out var aiDeck) || aiDeck is null)
                     {
-                        tcs.TrySetResult(new { ok = false, error = "Requested AI deck not found." });
+                        tcs.TrySetResult(ApiResult.Fail("Requested AI deck not found."));
                         return;
                     }
                     OfflineMatchInitiator.SetAISettings(aiDeck);
@@ -95,7 +137,7 @@ internal static class MatchLauncher
                 void OnDeckInvalid()
                 {
                     try { RainierManager.instance?.popupBlocker?.Hide(); } catch { }
-                    tcs.TrySetResult(new { ok = false, error = $"Deck '{userDeck.deckName}' is invalid for {mode}." });
+                    tcs.TrySetResult(ApiResult.Fail($"Deck '{userDeck.deckName}' is invalid for {mode}."));
                 }
 
                 void OnMatchCreated(PlayerDetails[] players)
@@ -103,7 +145,7 @@ internal static class MatchLauncher
                     try
                     {
                         OfflineMatchInitiator.BeginTransitionToOfflineMatchScene(false);
-                        tcs.TrySetResult(new
+                        tcs.TrySetResult(new LaunchResult
                         {
                             ok = true,
                             started = true,
@@ -114,14 +156,14 @@ internal static class MatchLauncher
                     }
                     catch (Exception ex)
                     {
-                        tcs.TrySetResult(new { ok = false, error = $"Match created but scene transition failed: {ex.Message}" });
+                        tcs.TrySetResult(ApiResult.Fail($"Match created but scene transition failed: {ex.Message}"));
                     }
                 }
 
                 void OnJoinError(NetworkMatchController.MatchmakeErrorContext ctx, SharedLogicUtils.DataTypes.ErrorResponse err)
                 {
                     try { RainierManager.instance?.popupBlocker?.Hide(); } catch { }
-                    tcs.TrySetResult(new { ok = false, error = $"Failed to start Test Deck: {err?.ToString() ?? ctx.ToString()}" });
+                    tcs.TrySetResult(ApiResult.Fail($"Failed to start Test Deck: {err?.ToString() ?? ctx.ToString()}"));
                 }
 
                 var routine = OfflineMatchInitiator.SwitchOfflineAndPlay(
@@ -136,13 +178,13 @@ internal static class MatchLauncher
             }
             catch (Exception ex)
             {
-                tcs.TrySetResult(new { ok = false, error = ex.Message });
+                tcs.TrySetResult(ApiResult.Fail(ex.Message));
             }
         });
 
         if (!tcs.Task.Wait(TimeSpan.FromSeconds(10)))
         {
-            return new
+            return new LaunchResult
             {
                 ok = true,
                 started = true,
@@ -159,7 +201,7 @@ internal static class MatchLauncher
     {
         if (!UnityMainThreadDispatcher.Exists())
         {
-            return new { ok = false, error = "UnityMainThreadDispatcher is not initialized." };
+            return ApiResult.Fail("UnityMainThreadDispatcher is not initialized.");
         }
 
         JObject json;
@@ -169,7 +211,7 @@ internal static class MatchLauncher
         }
         catch (Exception ex)
         {
-            return new { ok = false, error = $"Invalid JSON: {ex.Message}" };
+            return ApiResult.Fail($"Invalid JSON: {ex.Message}");
         }
 
         var deckId = json.Value<string>("deckId");
@@ -182,7 +224,7 @@ internal static class MatchLauncher
             if (!Enum.TryParse<GameplayType>(gameplayTypeStr, true, out var parsedGt) ||
                 (parsedGt != GameplayType.Ranked && parsedGt != GameplayType.Casual))
             {
-                return new { ok = false, error = $"Invalid gameplayType '{gameplayTypeStr}'. Supported: Ranked, Casual." };
+                return ApiResult.Fail($"Invalid gameplayType '{gameplayTypeStr}'. Supported: Ranked, Casual.");
             }
             gameplayType = parsedGt;
         }
@@ -193,57 +235,16 @@ internal static class MatchLauncher
         {
             try
             {
-                if (ClientContext.SafeGetMatchManager()?.currentMatch is not null)
+                if (!TryResolveLobbyAndDeck(mode, deckId, deckName, "Requested deck not found.", checkQueue: true,
+                        out var inv, out _, out var userDeck, out var errorResult) || inv is null || userDeck is null)
                 {
-                    tcs.TrySetResult(new { ok = false, error = "Already in an active match." });
-                    return;
-                }
-
-                if (NetworkMatchController.inMatchQueue)
-                {
-                    tcs.TrySetResult(new { ok = false, error = "Already in matchmaking queue." });
-                    return;
-                }
-
-                if (!ClientContext.IsLobbyReady())
-                {
-                    tcs.TrySetResult(new
-                    {
-                        ok = false,
-                        error = $"Client lobby is not ready yet (scene={ClientContext.GetActiveSceneName()}). Wait until GET /health reports inLobby=true."
-                    });
-                    return;
-                }
-
-                var inv = PlayerInventoryManager.instance;
-                if (inv is null)
-                {
-                    tcs.TrySetResult(new { ok = false, error = "PlayerInventoryManager is not available." });
-                    return;
-                }
-
-                var rawDecks = new Dictionary<string, DeckInfo>();
-                inv.GetCachedDecks(ref rawDecks);
-                var decks = rawDecks ?? new Dictionary<string, DeckInfo>();
-
-                DeckInfo? userDeck = null;
-                if (!string.IsNullOrWhiteSpace(deckId) || !string.IsNullOrWhiteSpace(deckName))
-                {
-                    if (!DeckController.TryFindDeck(decks, deckId, deckName, out userDeck) || userDeck is null)
-                    {
-                        tcs.TrySetResult(new { ok = false, error = "Requested deck not found." });
-                        return;
-                    }
-                }
-                else if (!inv.TryGetActiveDeck(mode, out userDeck) || userDeck is null)
-                {
-                    tcs.TrySetResult(new { ok = false, error = $"No active deck set for {mode}, and no deckId/deckName was provided." });
+                    tcs.TrySetResult(errorResult!);
                     return;
                 }
 
                 if (gameplayType == GameplayType.Ranked && mode != GameMode.Standard)
                 {
-                    tcs.TrySetResult(new { ok = false, error = "Ranked matchmaking only supports Standard format." });
+                    tcs.TrySetResult(ApiResult.Fail("Ranked matchmaking only supports Standard format."));
                     return;
                 }
 
@@ -270,14 +271,10 @@ internal static class MatchLauncher
                 {
                     if (validIgnoreUnowned)
                     {
-                        tcs.TrySetResult(new
-                        {
-                            ok = false,
-                            error = $"Deck '{userDeck.deckName}' contains unowned cards and cannot enter {gameplayType} ({mode}), though it is playable in Test Deck and Friend Match."
-                        });
+                        tcs.TrySetResult(ApiResult.Fail($"Deck '{userDeck.deckName}' contains unowned cards and cannot enter {gameplayType} ({mode}), though it is playable in Test Deck and Friend Match."));
                         return;
                     }
-                    tcs.TrySetResult(new { ok = false, error = $"Deck '{userDeck.deckName}' is not valid for {mode}." });
+                    tcs.TrySetResult(ApiResult.Fail($"Deck '{userDeck.deckName}' is not valid for {mode}."));
                     return;
                 }
 
@@ -287,7 +284,7 @@ internal static class MatchLauncher
                     {
                         if (!success)
                         {
-                            tcs.TrySetResult(new { ok = false, error = $"SetActiveDeck failed for '{userDeck.deckName}'." });
+                            tcs.TrySetResult(ApiResult.Fail($"SetActiveDeck failed for '{userDeck.deckName}'."));
                             return;
                         }
 
@@ -323,7 +320,7 @@ internal static class MatchLauncher
                         void OnJoinError(NetworkMatchController.MatchmakeErrorContext ctx, SharedLogicUtils.DataTypes.ErrorResponse err)
                         {
                             Metadata.Log.Error($"Matchmaking error: {err}");
-                            tcs.TrySetResult(new { ok = false, error = $"Matchmaking failed: {err?.ToString() ?? ctx.GameMode.ToString()}" });
+                            tcs.TrySetResult(ApiResult.Fail($"Matchmaking failed: {err?.ToString() ?? ctx.GameMode.ToString()}"));
                         }
 
                         TPCI.Coroutines.YieldCommandDelegate? returnPostMatchCallback = null;
@@ -356,7 +353,7 @@ internal static class MatchLauncher
                             }
                         }
 
-                        tcs.TrySetResult(new
+                        tcs.TrySetResult(new LaunchResult
                         {
                             ok = true,
                             queued = true,
@@ -370,19 +367,19 @@ internal static class MatchLauncher
                     }
                     catch (Exception ex)
                     {
-                        tcs.TrySetResult(new { ok = false, error = ex.Message });
+                        tcs.TrySetResult(ApiResult.Fail(ex.Message));
                     }
                 });
             }
             catch (Exception ex)
             {
-                tcs.TrySetResult(new { ok = false, error = ex.Message });
+                tcs.TrySetResult(ApiResult.Fail(ex.Message));
             }
         });
 
         if (!tcs.Task.Wait(TimeSpan.FromSeconds(8)))
         {
-            return new { ok = false, error = "Timed out waiting to enter matchmaking queue." };
+            return ApiResult.Fail("Timed out waiting to enter matchmaking queue.");
         }
 
         return tcs.Task.GetAwaiter().GetResult();

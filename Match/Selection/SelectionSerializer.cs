@@ -22,18 +22,18 @@ internal static class SelectionSerializer
         public string Tag { get; set; } = "Card";
     }
 
-    public static object SerializeMulliganConfirm() => new
+    public static SelectionPayload SerializeMulliganConfirm() => new()
     {
         selectionId = SelectionTracker.MulliganSelectionId,
-        originCardEntityId = (string?)null,
-        originCard = (string?)null,
-        originActionRefId = (string?)null,
+        originCardEntityId = null,
+        originCard = null,
+        originActionRefId = null,
         selectionTime = 30,
-        details = new
+        details = new SelectionDetails
         {
             kind = "MulliganConfirm",
             mode = SelectionTracker.ActiveMulliganMode,
-            options = new[] { new { index = 0, text = "Done" } }
+            options = new[] { new IndexedOption { index = 0, text = "Done" } }
         }
     };
 
@@ -68,7 +68,7 @@ internal static class SelectionSerializer
             : null;
     }
 
-    private static object SerializeActionSelection(
+    private static SelectionDetails SerializeActionSelection(
         ActionSelection act,
         MatchBoard board,
         string? originCardEntityId,
@@ -77,10 +77,10 @@ internal static class SelectionSerializer
     {
         var mm = ClientContext.SafeGetMatchManager();
         var originCardInfo = EntityHelper.TryGetCardInfo(mm, originCardEntityId);
-        return new
+        return new SelectionDetails
         {
             kind = "ActionSelection",
-            originCard,
+            originCard = originCard,
             options = act.options.Select((opt, idx) =>
             {
                 var action = board.GetActionByGUID(opt.actionGUID);
@@ -91,21 +91,21 @@ internal static class SelectionSerializer
                 var previewDamage =
                     PokemonSerializer.FormatAttackPreviewDamage(originCardInfo, action, printedDmg) ??
                     PokemonSerializer.FormatAttackPreviewDamage(EntityHelper.TryGetCardInfo(mm, opt.parentEntityID), action, printedDmg);
-                return new
+                return new ActionSelectionOption
                 {
                     index = idx,
                     actionGuid = ShortIdRegistry.ToActionShortId(matchId, opt.actionGUID),
                     actionName = action?.actionName ?? opt.actionGUID,
                     parentEntityId = ShortIdRegistry.ToEntityShortId(matchId, opt.parentEntityID),
                     damage = printedDmg,
-                    previewDamage,
+                    previewDamage = previewDamage,
                     isSelectable = opt.isSelectable
                 };
             }).ToList()
         };
     }
 
-    public static object? SerializeSelection(PlayerSelection sel, MatchBoard board, InputRequestOperation? activeOp = null, string? matchId = null, StateInformation? stateInfo = null)
+    public static SelectionPayload? SerializeSelection(PlayerSelection sel, MatchBoard board, InputRequestOperation? activeOp = null, string? matchId = null, StateInformation? stateInfo = null)
     {
         var vs = sel.variableSelection;
         if (vs is null) return null;
@@ -115,21 +115,21 @@ internal static class SelectionSerializer
             : null;
         var prompt = ResolveSelectionPrompt(vs);
 
-        object details = vs switch
+        SelectionDetails details = vs switch
         {
-            TextSelection ts => new
+            TextSelection ts => new SelectionDetails
             {
                 kind = "TextSelection",
-                originCard,
+                originCard = originCard,
                 selectionType = ts.selectionType.ToString(),
-                options = ts.options.Select((opt, idx) => new { index = idx, text = opt }).ToList()
+                options = ts.options.Select((opt, idx) => new IndexedOption { index = idx, text = opt }).ToList()
             },
             ActionSelection act => SerializeActionSelection(act, board, sel.originCardEntityID, originCard, matchId),
             EntitySelection es => SerializeEntitySelection(activeOp, es, board, originCard, matchId, stateInfo, prompt),
-            ReparentSelection rs => new
+            ReparentSelection rs => new SelectionDetails
             {
                 kind = "ReparentSelection",
-                originCard,
+                originCard = originCard,
                 minReparented = rs.minReparentedOptions,
                 maxReparented = rs.maxReparentedOptions,
                 maxTargets = rs.maxTargets,
@@ -144,19 +144,19 @@ internal static class SelectionSerializer
                     var cardName = !string.IsNullOrWhiteSpace(resolvedName)
                         ? resolvedName
                         : (!string.IsNullOrWhiteSpace(fallbackName) ? fallbackName : ShortIdRegistry.ToEntityShortId(matchId, o.entityID));
-                    return new
+                    return new ReparentOptionItem
                     {
                         index = i,
                         entityId = ShortIdRegistry.ToEntityShortId(matchId, o.entityID),
-                        cardName,
+                        cardName = cardName,
                         prevPos = o.prevPos.ToString()
                     };
                 }).ToList()
             },
-            DamageSelection ds => new
+            DamageSelection ds => new SelectionDetails
             {
                 kind = "DamageSelection",
-                originCard,
+                originCard = originCard,
                 minSourceSelectionCount = ds.minSourceSelectionCount,
                 maxSourceSelectionCount = ds.maxSourceSelectionCount,
                 minTargetSelectionCount = ds.minTargetSelectionCount,
@@ -171,27 +171,27 @@ internal static class SelectionSerializer
                 maxDamageIncrement = ds.maxDamageIncrement,
                 fromEntities = ds.fromDamageSelections.Select(f => EntityHelper.DescribeEntity(board, f.entityID, matchId)).ToList(),
                 toEntities = ds.toDamageSelections.Select(t => EntityHelper.DescribeEntity(board, t.entityID, matchId)).ToList(),
-                targets = ds.finalDamageSelections.Select(f => new
+                targets = ds.finalDamageSelections.Select(f => new DamageTargetItem
                 {
                     entityId = ShortIdRegistry.ToEntityShortId(matchId, f.entityID),
                     cardName = (board.GetEntityByID(f.entityID) as CardEntity)?.cardName,
                     currentDamageCounters = f.currentDamageCounters
                 }).ToList()
             },
-            _ => new { kind = vs.GetType().Name, originCard }
+            _ => new SelectionDetails { kind = vs.GetType().Name, originCard = originCard }
         };
 
-        return new
+        return new SelectionPayload
         {
             selectionId = sel.selectionID,
-            originCard,
-            prompt,
+            originCard = originCard,
+            prompt = prompt,
             selectionTime = sel.selectionTime,
-            details
+            details = details
         };
     }
 
-    private static object SerializeEntitySelection(InputRequestOperation? activeOp, EntitySelection es, MatchBoard board, string? originCard, string? matchId, StateInformation? stateInfo = null, string? resolvedPrompt = null)
+    private static SelectionDetails SerializeEntitySelection(InputRequestOperation? activeOp, EntitySelection es, MatchBoard board, string? originCard, string? matchId, StateInformation? stateInfo = null, string? resolvedPrompt = null)
     {
         stateInfo ??= new StateInformation { isGameActive = true };
         bool revealOnly = es.totalMaxAmount == 0;
@@ -202,19 +202,19 @@ internal static class SelectionSerializer
                 .Select(o => DescribeSelectionAddress(board, activeOp, es, o, o.entityID, matchId))
                 .ToList();
 
-            return new
+            return new SelectionDetails
             {
                 kind = "EntitySelection",
-                originCard,
+                originCard = originCard,
                 revealOnly = true,
                 totalMinAmount = es.totalMinAmount,
                 totalMaxAmount = es.totalMaxAmount,
-                revealedCards
+                revealedCards = revealedCards
             };
         }
 
         var allValidIds = new HashSet<string>(StringComparer.Ordinal);
-        var availableGroups = new List<object>();
+        var availableGroups = new List<EntitySelectionGroup>();
         var currentMatch = ClientContext.SafeGetMatchManager()?.currentMatch;
         bool hasSelfBenchContext = currentMatch is not null;
         bool isP1 = currentMatch?.isPlayer1 ?? false;
@@ -227,7 +227,7 @@ internal static class SelectionSerializer
         {
             var g = es.selectionGroups[gi];
             var tagsInGroup = new HashSet<string>(StringComparer.Ordinal);
-            var cards = new List<object>();
+            var cards = new List<SelectionCardItem>();
 
             // Collapse non-board cards (Deck/Hand/Discard/Prize/LostZone) by (logicSourceID, pos)
             var collapsedOrder = new List<(string key, string cardName, string cardSourceId, string pos, string tag, List<string> entityIds)>();
@@ -242,7 +242,7 @@ internal static class SelectionSerializer
                 {
                     allValidAreSelfBench = false;
                     var ent = board.GetEntityByID(opt.entityID);
-                    cards.Add(new { entityId = shortEntityId, type = ent?.GetType().Name ?? "Unknown" });
+                    cards.Add(new SelectionCardItem { entityId = shortEntityId, type = ent?.GetType().Name ?? "Unknown" });
                     continue;
                 }
 
@@ -261,7 +261,7 @@ internal static class SelectionSerializer
                     }
                     var dmg = info.Entity.damageCounters * 10;
                     var pokeCardInfo = EntityHelper.TryGetCardInfo(ClientContext.SafeGetMatchManager(), info.Entity.entityID);
-                    cards.Add(new
+                    cards.Add(new SelectionCardItem
                     {
                         entityId = shortEntityId,
                         cardSourceId = info.CardSourceId,
@@ -291,7 +291,7 @@ internal static class SelectionSerializer
 
             foreach (var item in collapsedOrder)
             {
-                cards.Add(new
+                cards.Add(new SelectionCardItem
                 {
                     cardName = item.cardName,
                     cardSourceId = item.cardSourceId,
@@ -309,14 +309,14 @@ internal static class SelectionSerializer
                 _ => tagsInGroup.ToList()
             };
 
-            availableGroups.Add(new
+            availableGroups.Add(new EntitySelectionGroup
             {
                 groupIndex = gi,
-                groupTag,
+                groupTag = groupTag,
                 minAmount = g.minAmount,
                 maxAmount = g.maxAmount,
                 availableTotal = g.validOptions.Count,
-                cards
+                cards = cards
             });
         }
 
@@ -347,7 +347,7 @@ internal static class SelectionSerializer
         }
 
         var unavailCards = unavailOrder
-            .Select(x => new { cardName = x.cardName, count = x.count })
+            .Select(x => new SelectionCardItem { cardName = x.cardName, count = x.count })
             .ToList();
 
         string? inferredPrompt = string.IsNullOrWhiteSpace(resolvedPrompt) &&
@@ -357,15 +357,15 @@ internal static class SelectionSerializer
             ? "Choose a new Active Pokémon"
             : null;
 
-        return new
+        return new SelectionDetails
         {
             kind = "EntitySelection",
-            originCard,
+            originCard = originCard,
             prompt = inferredPrompt,
             totalMinAmount = es.totalMinAmount,
             totalMaxAmount = es.totalMaxAmount,
             available = availableGroups,
-            unavailable = unavailTotal > 0 ? new
+            unavailable = unavailTotal > 0 ? new UnavailableCardsSummary
             {
                 unavailableTotal = unavailTotal,
                 cards = unavailCards
@@ -373,13 +373,13 @@ internal static class SelectionSerializer
         };
     }
 
-    private static object DescribeSelectionAddress(MatchBoard board, InputRequestOperation? activeOp, EntitySelection? es, CardAddress? addr, string entityId, string? matchId)
+    private static SelectionCardItem DescribeSelectionAddress(MatchBoard board, InputRequestOperation? activeOp, EntitySelection? es, CardAddress? addr, string entityId, string? matchId)
     {
         var shortId = ShortIdRegistry.ToEntityShortId(matchId, entityId);
         var info = ResolveSelectionCardInfo(board, activeOp, es, addr, entityId);
         if (info is not null)
         {
-            return new
+            return new SelectionCardItem
             {
                 entityId = shortId,
                 cardSourceId = info.CardSourceId,
@@ -389,7 +389,7 @@ internal static class SelectionSerializer
             };
         }
         var ent = board.GetEntityByID(entityId);
-        return new { entityId = shortId, type = ent?.GetType().Name ?? "Unknown" };
+        return new SelectionCardItem { entityId = shortId, type = ent?.GetType().Name ?? "Unknown" };
     }
 
     private static bool IsNonPrivateCard(CardEntity? ce) =>

@@ -9,14 +9,19 @@ namespace Quaxly.McpBridge.Match.State;
 
 internal static class BoardSerializer
 {
-    public static object BuildPollPayload()
+    public static PollPayload BuildPollPayload()
     {
         var mm = ClientContext.SafeGetMatchManager();
         var match = mm?.currentMatch;
         var board = GameReflect.GetBoardState(match);
         if (mm is null || match is null || board is null)
         {
-            return new { inMatch = false, inMatchQueue = ClientContext.SafeGetInMatchQueue(), debugMarkCount = DebugSnapshot.HotkeyMarkCount };
+            return new PollPayload
+            {
+                inMatch = false,
+                inMatchQueue = ClientContext.SafeGetInMatchQueue(),
+                debugMarkCount = DebugSnapshot.HotkeyMarkCount
+            };
         }
 
         BattleLogTracker.EnsureMatch(match.matchID);
@@ -26,7 +31,7 @@ internal static class BoardSerializer
         string? selectionId = activeSelection?.selectionID ?? (SelectionTracker.IsMulliganOpen ? SelectionTracker.MulliganSelectionId : null);
         bool setupReady = mm.IsSetupPhase && !match.canEndTurn && GameReflect.IsEndTurnPressed(mm);
 
-        return new
+        return new PollPayload
         {
             inMatch = true,
             inMatchQueue = ClientContext.SafeGetInMatchQueue(),
@@ -34,26 +39,26 @@ internal static class BoardSerializer
             gameOver = match.gameOver || board.isGameOver,
             isMyTurn = mm.IsMyTurn,
             isSetupPhase = mm.IsSetupPhase,
-            setupReady,
+            setupReady = setupReady,
             canPerformNewActions = mm.CanPerformNewActions,
             isOperationProcessing = mm.IsOperationProcessing,
             canEndTurn = match.canEndTurn,
             turnNumber = BattleLogTracker.CurrentTurn,
             latestEventSeq = BattleLogTracker.LatestSeq,
-            hasSelection,
-            selectionId,
+            hasSelection = hasSelection,
+            selectionId = selectionId,
             debugMarkCount = DebugSnapshot.HotkeyMarkCount
         };
     }
 
-    public static object BuildStatePayload(int? sinceEventSeq = null, bool includeSelfEvents = false)
+    public static BoardStatePayload BuildStatePayload(int? sinceEventSeq = null, bool includeSelfEvents = false)
     {
         var mm = ClientContext.SafeGetMatchManager();
         var match = mm?.currentMatch;
         var board = GameReflect.GetBoardState(match);
         if (mm is null || match is null || board is null)
         {
-            return new { inMatch = false };
+            return new BoardStatePayload { inMatch = false };
         }
 
         BattleLogTracker.EnsureMatch(match.matchID);
@@ -107,10 +112,10 @@ internal static class BoardSerializer
         var oppBenchList = (oppBench ?? new List<CardEntity>()).Select(p => PokemonSerializer.SerializePokemon(p, board, stateInfo, matchId, false, false, mm)).ToList();
         bool isOver = match.gameOver || board.isGameOver;
 
-        return new
+        return new BoardStatePayload
         {
             inMatch = true,
-            matchId,
+            matchId = matchId,
             isMyTurn = mm.IsMyTurn,
             isSetupPhase = mm.IsSetupPhase ? (bool?)true : null,
             turnNumber = BattleLogTracker.CurrentTurn,
@@ -119,7 +124,7 @@ internal static class BoardSerializer
             gameOver = isOver ? (bool?)true : null,
             winner = isOver ? (int?)match.winner : null,
             stadium = board.stadium is not null ? SerializeCardBrief(board.stadium, matchId) : null,
-            self = new
+            self = new PlayerBoardPayload
             {
                 benchLimit = benchLimitSelf != 5 ? (int?)benchLimitSelf : null,
                 supporterLimit = supporterLimit != 1 ? (int?)supporterLimit : null,
@@ -133,7 +138,7 @@ internal static class BoardSerializer
                 discard = AggregateCardCounts(selfDiscard),
                 lostZone = AggregateCardCounts(selfLost)
             },
-            opponent = new
+            opponent = new PlayerBoardPayload
             {
                 benchLimit = benchLimitOpp != 5 ? (int?)benchLimitOpp : null,
                 playerEffects = oppEffects.Count > 0 ? oppEffects : null,
@@ -175,7 +180,7 @@ internal static class BoardSerializer
             : $"{shortId}:{name}";
     }
 
-    private static object SerializeCardBrief(CardEntity ce, string matchId) => new
+    private static CardBrief SerializeCardBrief(CardEntity ce, string matchId) => new()
     {
         entityId = ShortIdRegistry.ToEntityShortId(matchId, ce.entityID),
         cardSourceId = ce.cardSourceID,

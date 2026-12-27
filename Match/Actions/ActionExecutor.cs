@@ -9,21 +9,21 @@ namespace Quaxly.McpBridge.Match.Actions;
 
 internal static class ActionExecutor
 {
-    public static object GetActionsPayload()
+    public static ActionsPayload GetActionsPayload()
     {
         var mm = ClientContext.SafeGetMatchManager();
         var match = mm?.currentMatch;
         var board = GameReflect.GetBoardState(match);
         if (mm is null || match is null || board is null)
         {
-            return new { inMatch = false, mode = "none", actions = Array.Empty<object>() };
+            return new ActionsPayload { inMatch = false, mode = "none", actions = Array.Empty<MainActionItem>() };
         }
 
         var activeOp = SelectionTracker.Current;
         var activeSelection = GameReflect.GetSelectionRequest(activeOp);
         if (activeSelection is not null)
         {
-            return new
+            return new ActionsPayload
             {
                 inMatch = true,
                 mode = "selection",
@@ -33,7 +33,7 @@ internal static class ActionExecutor
 
         if (SelectionTracker.IsMulliganOpen)
         {
-            return new
+            return new ActionsPayload
             {
                 inMatch = true,
                 mode = "selection",
@@ -47,42 +47,48 @@ internal static class ActionExecutor
             match.gameOver ||
             board.isGameOver)
         {
-            return new
-            {
-                inMatch = true,
-                mode = "wait",
-                isMyTurn = mm.IsMyTurn,
-                canPerformNewActions = mm.CanPerformNewActions,
-                isOperationProcessing = mm.IsOperationProcessing,
-                actions = Array.Empty<object>()
-            };
+            return WaitPayload(mm);
         }
 
         var actions = EnumerateMainActions(mm, match, board);
         if (actions.Count == 0)
         {
-            return new
-            {
-                inMatch = true,
-                mode = "wait",
-                isMyTurn = mm.IsMyTurn,
-                canPerformNewActions = mm.CanPerformNewActions,
-                isOperationProcessing = mm.IsOperationProcessing,
-                actions = Array.Empty<object>()
-            };
+            return WaitPayload(mm);
         }
 
-        return new
+        return new ActionsPayload
         {
             inMatch = true,
             mode = "main",
-            actions
+            actions = actions
         };
     }
 
-    private static List<object> EnumerateMainActions(MatchManager mm, MatchInfo match, MatchBoard board)
+    private static ActionsPayload WaitPayload(MatchManager mm) => new()
     {
-        var list = new List<object>();
+        inMatch = true,
+        mode = "wait",
+        isMyTurn = mm.IsMyTurn,
+        canPerformNewActions = mm.CanPerformNewActions,
+        isOperationProcessing = mm.IsOperationProcessing,
+        actions = Array.Empty<MainActionItem>()
+    };
+
+    private static List<MatchAction> SafeGetUseActions(CardEntity card)
+    {
+        try
+        {
+            return card.GetUseActions(false) ?? new List<MatchAction>();
+        }
+        catch
+        {
+            return new List<MatchAction>();
+        }
+    }
+
+    private static List<MainActionItem> EnumerateMainActions(MatchManager mm, MatchInfo match, MatchBoard board)
+    {
+        var list = new List<MainActionItem>();
         var accountId = GameReflect.GetMatchAccountId(match);
         var playerNum = match.isPlayer1 ? 1 : 2;
         var matchId = match.matchID;
@@ -112,7 +118,7 @@ internal static class ActionExecutor
             // Place Basic to Active or Bench
             if (TryCan(() => MatchUserOperations.CanPlaceCard(card.entityID, activePos, matchId, accountId, default)))
             {
-                list.Add(new
+                list.Add(new MainActionItem
                 {
                     type = "place",
                     entityId = shortCardId,
@@ -122,7 +128,7 @@ internal static class ActionExecutor
             }
             if (TryCan(() => MatchUserOperations.CanPlaceCard(card.entityID, benchPos, matchId, accountId, default)))
             {
-                list.Add(new
+                list.Add(new MainActionItem
                 {
                     type = "place",
                     entityId = shortCardId,
@@ -134,7 +140,7 @@ internal static class ActionExecutor
                                  string.Equals(EntityHelper.GetCardTag(card), "Stadium", StringComparison.Ordinal);
             if (isStadiumCard && TryCan(() => MatchUserOperations.CanPlaceCard(card.entityID, BoardPos.BoardStadium, matchId, accountId, default)))
             {
-                list.Add(new
+                list.Add(new MainActionItem
                 {
                     type = "place",
                     entityId = shortCardId,
@@ -168,7 +174,7 @@ internal static class ActionExecutor
             }
             if (attachTargets.Count > 0)
             {
-                list.Add(new
+                list.Add(new MainActionItem
                 {
                     type = "attach",
                     entityId = shortCardId,
@@ -178,7 +184,7 @@ internal static class ActionExecutor
             }
             if (evolveTargets.Count > 0)
             {
-                list.Add(new
+                list.Add(new MainActionItem
                 {
                     type = "evolve",
                     entityId = shortCardId,
@@ -201,7 +207,7 @@ internal static class ActionExecutor
             {
                 if (TryCan(() => MatchUserOperations.CanUseCard(card.entityID, act.actionGuid, matchId, accountId, playerNum, default)))
                 {
-                    list.Add(new
+                    list.Add(new MainActionItem
                     {
                         type = "use",
                         entityId = shortCardId,
@@ -217,17 +223,7 @@ internal static class ActionExecutor
         foreach (var poke in myPokemon)
         {
             var shortPokeId = ShortIdRegistry.ToEntityShortId(matchId, poke.entityID);
-            List<MatchAction> useActions;
-            try
-            {
-                useActions = poke.GetUseActions(false) ?? new List<MatchAction>();
-            }
-            catch
-            {
-                useActions = new List<MatchAction>();
-            }
-
-            foreach (var act in useActions)
+            foreach (var act in SafeGetUseActions(poke))
             {
                 if (TryCan(() => MatchUserOperations.CanUseCard(poke.entityID, act.actionGuid, matchId, accountId, playerNum, default)))
                 {
@@ -239,14 +235,14 @@ internal static class ActionExecutor
                         var (printedDmg, _) = EntityHelper.LookupActionMeta(poke, act.actionName);
                         previewDamage = PokemonSerializer.FormatAttackPreviewDamage(cardInfo, act, printedDmg);
                     }
-                    list.Add(new
+                    list.Add(new MainActionItem
                     {
                         type = isAttack ? "attack" : "use",
                         entityId = shortPokeId,
                         cardName = poke.cardName,
                         actionGuid = ShortIdRegistry.ToActionShortId(matchId, act.actionGuid),
                         actionName = act.actionName,
-                        previewDamage
+                        previewDamage = previewDamage
                     });
                 }
             }
@@ -256,21 +252,11 @@ internal static class ActionExecutor
         if (board.stadium is not null)
         {
             var shortStadiumId = ShortIdRegistry.ToEntityShortId(matchId, board.stadium.entityID);
-            List<MatchAction> stadiumActions;
-            try
-            {
-                stadiumActions = board.stadium.GetUseActions(false) ?? new List<MatchAction>();
-            }
-            catch
-            {
-                stadiumActions = new List<MatchAction>();
-            }
-
-            foreach (var act in stadiumActions)
+            foreach (var act in SafeGetUseActions(board.stadium))
             {
                 if (TryCan(() => MatchUserOperations.CanUseCard(board.stadium.entityID, act.actionGuid, matchId, accountId, playerNum, default)))
                 {
-                    list.Add(new
+                    list.Add(new MainActionItem
                     {
                         type = "use",
                         entityId = shortStadiumId,
@@ -285,21 +271,11 @@ internal static class ActionExecutor
         // Discard pile abilities (e.g. Propagation Exeggcute, Restoration Darkrai-GX)
         foreach (var discCard in selfDiscard)
         {
-            List<MatchAction> discActions;
-            try
-            {
-                discActions = discCard.GetUseActions(false) ?? new List<MatchAction>();
-            }
-            catch
-            {
-                discActions = new List<MatchAction>();
-            }
-
-            foreach (var act in discActions)
+            foreach (var act in SafeGetUseActions(discCard))
             {
                 if (TryCan(() => MatchUserOperations.CanUseCard(discCard.entityID, act.actionGuid, matchId, accountId, playerNum, default)))
                 {
-                    list.Add(new
+                    list.Add(new MainActionItem
                     {
                         type = "use",
                         entityId = ShortIdRegistry.ToEntityShortId(matchId, discCard.entityID),
@@ -313,19 +289,19 @@ internal static class ActionExecutor
 
         if (match.canRetreat)
         {
-            list.Add(new { type = "retreat" });
+            list.Add(new MainActionItem { type = "retreat" });
         }
 
         bool hasEndTurn = TryCan(() => MatchUserOperations.CanEndTurn(match, accountId, playerNum, default)) || match.canEndTurn;
         if (hasEndTurn)
         {
-            list.Add(new { type = "endTurn" });
+            list.Add(new MainActionItem { type = "endTurn" });
         }
 
         return list;
     }
 
-    public static object ExecuteAction(string jsonBody)
+    public static ApiResult ExecuteAction(string jsonBody)
     {
         ActionRequest? req;
         try
@@ -334,19 +310,19 @@ internal static class ActionExecutor
         }
         catch (Exception ex)
         {
-            return new { ok = false, error = $"Invalid JSON: {ex.Message}" };
+            return ApiResult.Fail($"Invalid JSON: {ex.Message}");
         }
 
         if (req is null || string.IsNullOrWhiteSpace(req.type))
         {
-            return new { ok = false, error = "Missing 'type' field." };
+            return ApiResult.Fail("Missing 'type' field.");
         }
 
         var mm = ClientContext.SafeGetMatchManager();
         var match = mm?.currentMatch;
         if (mm is null || match is null)
         {
-            return new { ok = false, error = "Not currently in a match." };
+            return ApiResult.Fail("Not currently in a match.");
         }
 
         var matchId = match.matchID;
@@ -369,68 +345,68 @@ internal static class ActionExecutor
         {
             case "place":
                 if (string.IsNullOrEmpty(req.entityId) || string.IsNullOrEmpty(req.targetPos))
-                    return new { ok = false, error = "place requires entityId and targetPos" };
+                    return ApiResult.Fail("place requires entityId and targetPos");
                 if (!Enum.TryParse<BoardPos>(req.targetPos, true, out var pos))
-                    return new { ok = false, error = $"Invalid targetPos: {req.targetPos}" };
+                    return ApiResult.Fail($"Invalid targetPos: {req.targetPos}");
                 if (!TryCan(() => MatchUserOperations.CanPlaceCard(req.entityId, pos, matchId, accountId, default)))
-                    return new { ok = false, error = $"Illegal action: cannot place {shortEnt} to {pos}." };
+                    return ApiResult.Fail($"Illegal action: cannot place {shortEnt} to {pos}.");
                 MatchUserOperations.PlaceCard(req.entityId, pos, matchId);
-                return new { ok = true, executed = $"place {shortEnt}->{pos}" };
+                return ApiResult.Ok($"place {shortEnt}->{pos}");
 
             case "attach":
                 if (string.IsNullOrEmpty(req.entityId) || string.IsNullOrEmpty(req.targetEntityId))
-                    return new { ok = false, error = "attach requires entityId and targetEntityId" };
+                    return ApiResult.Fail("attach requires entityId and targetEntityId");
                 if (!TryCan(() => MatchUserOperations.CanAttachCard(req.entityId, req.targetEntityId, matchId, accountId, default)))
-                    return new { ok = false, error = $"Illegal action: cannot attach {shortEnt} to {shortTgt} (note: evolving changes a Pokemon's entityId to the evolution card's entityId)." };
+                    return ApiResult.Fail($"Illegal action: cannot attach {shortEnt} to {shortTgt} (note: evolving changes a Pokemon's entityId to the evolution card's entityId).");
                 MatchUserOperations.AttachCard(req.entityId, req.targetEntityId, matchId);
-                return new { ok = true, executed = $"attach {shortEnt}->{shortTgt}" };
+                return ApiResult.Ok($"attach {shortEnt}->{shortTgt}");
 
             case "evolve":
                 if (string.IsNullOrEmpty(req.entityId) || string.IsNullOrEmpty(req.targetEntityId))
-                    return new { ok = false, error = "evolve requires entityId and targetEntityId" };
+                    return ApiResult.Fail("evolve requires entityId and targetEntityId");
                 if (!TryCan(() => MatchUserOperations.CanEvolveCard(req.entityId, req.targetEntityId, matchId, accountId, default)))
-                    return new { ok = false, error = $"Illegal action: cannot evolve {shortTgt} with {shortEnt}." };
+                    return ApiResult.Fail($"Illegal action: cannot evolve {shortTgt} with {shortEnt}.");
                 MatchUserOperations.EvolveCard(req.entityId, req.targetEntityId, matchId);
-                return new { ok = true, executed = $"evolve {shortEnt}->{shortTgt}" };
+                return ApiResult.Ok($"evolve {shortEnt}->{shortTgt}");
 
             case "use":
                 if (string.IsNullOrEmpty(req.entityId) || string.IsNullOrEmpty(req.actionGuid))
-                    return new { ok = false, error = "use requires entityId and actionGuid" };
+                    return ApiResult.Fail("use requires entityId and actionGuid");
                 if (!TryCan(() => MatchUserOperations.CanUseCard(req.entityId, req.actionGuid, matchId, accountId, playerNum, default)))
-                    return new { ok = false, error = $"Illegal action: cannot use {shortEnt} ({shortAct})." };
+                    return ApiResult.Fail($"Illegal action: cannot use {shortEnt} ({shortAct}).");
                 MatchUserOperations.UseCard(req.entityId, req.actionGuid, matchId);
-                return new { ok = true, executed = $"use {shortEnt} ({shortAct})" };
+                return ApiResult.Ok($"use {shortEnt} ({shortAct})");
 
             case "attack":
                 if (string.IsNullOrEmpty(req.entityId) || string.IsNullOrEmpty(req.actionGuid))
-                    return new { ok = false, error = "attack requires entityId and actionGuid" };
+                    return ApiResult.Fail("attack requires entityId and actionGuid");
                 if (!TryCan(() => MatchUserOperations.CanUseCard(req.entityId, req.actionGuid, matchId, accountId, playerNum, default)))
-                    return new { ok = false, error = $"Illegal action: cannot attack with {shortEnt} ({shortAct})." };
+                    return ApiResult.Fail($"Illegal action: cannot attack with {shortEnt} ({shortAct}).");
                 MatchUserOperations.AttackCard(req.entityId, req.actionGuid, matchId);
-                return new { ok = true, executed = $"attack {shortEnt} ({shortAct})" };
+                return ApiResult.Ok($"attack {shortEnt} ({shortAct})");
 
             case "retreat":
                 if (!match.canRetreat)
-                    return new { ok = false, error = "Illegal action: cannot retreat right now." };
+                    return ApiResult.Fail("Illegal action: cannot retreat right now.");
                 MatchUserOperations.Retreat(matchId);
-                return new { ok = true, executed = "Retreat" };
+                return ApiResult.Ok("Retreat");
 
             case "endturn":
                 if (!(TryCan(() => MatchUserOperations.CanEndTurn(match, accountId, playerNum, default)) || match.canEndTurn))
-                    return new { ok = false, error = "Illegal action: cannot end turn right now." };
+                    return ApiResult.Fail("Illegal action: cannot end turn right now.");
                 MatchUserOperations.EndTurn(matchId, false);
-                return new { ok = true, executed = "EndTurn" };
+                return ApiResult.Ok("EndTurn");
 
             case "readyup":
                 MatchUserOperations.MatchReadyUp(matchId);
-                return new { ok = true, executed = "MatchReadyUp" };
+                return ApiResult.Ok("MatchReadyUp");
 
             case "concede":
                 MatchUserOperations.Concede(matchId);
-                return new { ok = true, executed = "Concede" };
+                return ApiResult.Ok("Concede");
 
             default:
-                return new { ok = false, error = $"Unknown action type: {req.type}" };
+                return ApiResult.Fail($"Unknown action type: {req.type}");
         }
     }
 

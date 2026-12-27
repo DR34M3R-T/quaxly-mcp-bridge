@@ -8,7 +8,7 @@ namespace Quaxly.McpBridge.Match.Selection;
 
 internal static class SelectionExecutor
 {
-    public static object ExecuteSelection(ActionRequest req, string matchId)
+    public static ApiResult ExecuteSelection(ActionRequest req, string matchId)
     {
         var activeOp = SelectionTracker.Current;
         var activeSelection = GameReflect.GetSelectionRequest(activeOp);
@@ -17,9 +17,9 @@ internal static class SelectionExecutor
             if (SelectionTracker.IsMulliganOpen)
             {
                 SelectionTracker.CloseMulliganIfOpen();
-                return new { ok = true, executed = "Selection resolved (MulliganConfirm)" };
+                return ApiResult.Ok("Selection resolved (MulliganConfirm)");
             }
-            return new { ok = false, error = "No active selection prompt right now." };
+            return ApiResult.Fail("No active selection prompt right now.");
         }
 
         var answered = activeSelection.CopySelection();
@@ -34,13 +34,13 @@ internal static class SelectionExecutor
             {
                 case TextSelection ts:
                     if (!req.selectedIndex.HasValue || req.selectedIndex.Value < 0 || req.selectedIndex.Value >= ts.options.Count)
-                        return new { ok = false, error = $"Invalid selectedIndex for TextSelection (0..{ts.options.Count - 1})" };
+                        return ApiResult.Fail($"Invalid selectedIndex for TextSelection (0..{ts.options.Count - 1})");
                     ts.selectedIndex = req.selectedIndex.Value;
                     break;
 
                 case ActionSelection act:
                     if (!req.selectedIndex.HasValue || req.selectedIndex.Value < 0 || req.selectedIndex.Value >= act.options.Count)
-                        return new { ok = false, error = $"Invalid selectedIndex for ActionSelection (0..{act.options.Count - 1})" };
+                        return ApiResult.Fail($"Invalid selectedIndex for ActionSelection (0..{act.options.Count - 1})");
                     act.selectedIndex = req.selectedIndex.Value;
                     break;
 
@@ -56,7 +56,7 @@ internal static class SelectionExecutor
                         {
                             if (gs.groupIndex < 0 || gs.groupIndex >= es.selectionGroups.Count)
                             {
-                                return new { ok = false, error = $"Invalid groupIndex: {gs.groupIndex}" };
+                                return ApiResult.Fail($"Invalid groupIndex: {gs.groupIndex}");
                             }
                             var group = es.selectionGroups[gs.groupIndex];
                             foreach (var rawId in gs.entityIds ?? new List<string>())
@@ -67,7 +67,7 @@ internal static class SelectionExecutor
                                     !group.selectedOptions.Contains(o.cardAddress));
                                 if (opt is null || group.selectedOptions.Count >= group.maxAmount)
                                 {
-                                    return new { ok = false, error = $"entityId {id} is not valid or exceeds limit in group {gs.groupIndex}" };
+                                    return ApiResult.Fail($"entityId {id} is not valid or exceeds limit in group {gs.groupIndex}");
                                 }
                                 group.selectedOptions.Add(opt.cardAddress);
                             }
@@ -94,7 +94,7 @@ internal static class SelectionExecutor
                             }
                             if (!placed)
                             {
-                                return new { ok = false, error = $"entityId {id} was not valid or exceeded group limits" };
+                                return ApiResult.Fail($"entityId {id} was not valid or exceeded group limits");
                             }
                         }
                     }
@@ -111,7 +111,7 @@ internal static class SelectionExecutor
                             string.IsNullOrEmpty(o.newParentEntityID));
                         if (opt is null)
                         {
-                            return new { ok = false, error = $"Reparent option not found for entityId={t.entityId}" };
+                            return ApiResult.Fail($"Reparent option not found for entityId={t.entityId}");
                         }
                         opt.SetNewParentEntityID(tgtId ?? string.Empty);
                     }
@@ -126,20 +126,20 @@ internal static class SelectionExecutor
                             string.Equals(f.entityID, entId, StringComparison.Ordinal));
                         if (target is null)
                         {
-                            return new { ok = false, error = $"Damage target not found for entityId={a.entityId}" };
+                            return ApiResult.Fail($"Damage target not found for entityId={a.entityId}");
                         }
                         target.newDamageCounters = a.newDamageCounters;
                     }
                     break;
 
                 default:
-                    return new { ok = false, error = $"Unsupported selection type: {answered.variableSelection?.GetType().Name}" };
+                    return ApiResult.Fail($"Unsupported selection type: {answered.variableSelection?.GetType().Name}");
             }
         }
 
         if (!answered.ValidateSelection())
         {
-            return new { ok = false, error = "Selection failed MatchLogic ValidateSelection() constraint check." };
+            return ApiResult.Fail("Selection failed MatchLogic ValidateSelection() constraint check.");
         }
 
         // Dismiss open Unity UI menu, invoke OnFinished with the original selectionRequest
@@ -158,6 +158,6 @@ internal static class SelectionExecutor
         SelectionTracker.ClearIfMatches(activeOp);
         MatchUserOperations.SelectInput(answered, matchId);
 
-        return new { ok = true, executed = $"Selection resolved ({answered.variableSelection?.GetType().Name})" };
+        return ApiResult.Ok($"Selection resolved ({answered.variableSelection?.GetType().Name})");
     }
 }

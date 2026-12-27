@@ -7,6 +7,26 @@ namespace Quaxly.McpBridge.Match.Lifecycle;
 
 internal static class ReturnToLobbyController
 {
+    private sealed class ReturnToLobbyResult
+    {
+        public bool ok { get; set; }
+        public bool returnedToLobby { get; set; }
+        public bool? timedOut { get; set; }
+        public bool? inLobby { get; set; }
+        public bool? alreadyInLobby { get; set; }
+        public string? sceneName { get; set; }
+        public int? dismissedRewards { get; set; }
+        public bool? continuedResultsOverlay { get; set; }
+        public string? error { get; set; }
+
+        public static ReturnToLobbyResult Fail(string error) => new()
+        {
+            ok = false,
+            returnedToLobby = false,
+            error = error
+        };
+    }
+
     private static int _activeRunId;
     private static int _nextRunId;
 
@@ -14,14 +34,14 @@ internal static class ReturnToLobbyController
     {
         if (!UnityMainThreadDispatcher.Exists())
         {
-            return new { ok = false, returnedToLobby = false, error = "UnityMainThreadDispatcher is not initialized." };
+            return ReturnToLobbyResult.Fail("UnityMainThreadDispatcher is not initialized.");
         }
 
         int runId = Interlocked.Increment(ref _nextRunId);
         if (runId <= 0) runId = 1;
         if (Interlocked.CompareExchange(ref _activeRunId, runId, 0) != 0)
         {
-            return new { ok = false, returnedToLobby = false, error = "Return-to-lobby is already in progress." };
+            return ReturnToLobbyResult.Fail("Return-to-lobby is already in progress.");
         }
 
         int timeoutMs = 25000;
@@ -44,7 +64,7 @@ internal static class ReturnToLobbyController
         catch (Exception ex)
         {
             Interlocked.CompareExchange(ref _activeRunId, 0, runId);
-            return new { ok = false, returnedToLobby = false, error = $"Invalid JSON: {ex.Message}" };
+            return ReturnToLobbyResult.Fail($"Invalid JSON: {ex.Message}");
         }
 
         var cancelled = new bool[1];
@@ -62,21 +82,21 @@ internal static class ReturnToLobbyController
                 catch (Exception ex)
                 {
                     Interlocked.CompareExchange(ref _activeRunId, 0, runId);
-                    tcs.TrySetResult(new { ok = false, returnedToLobby = false, error = ex.Message });
+                    tcs.TrySetResult(ReturnToLobbyResult.Fail(ex.Message));
                 }
             });
         }
         catch (Exception ex)
         {
             Interlocked.CompareExchange(ref _activeRunId, 0, runId);
-            return new { ok = false, returnedToLobby = false, error = ex.Message };
+            return ReturnToLobbyResult.Fail(ex.Message);
         }
 
         if (!tcs.Task.Wait(TimeSpan.FromMilliseconds(timeoutMs + 3000)))
         {
             Volatile.Write(ref cancelled[0], true);
             Interlocked.CompareExchange(ref _activeRunId, 0, runId);
-            return new
+            return new ReturnToLobbyResult
             {
                 ok = false,
                 returnedToLobby = false,
@@ -127,19 +147,14 @@ internal static class ReturnToLobbyController
                 bool isGameOver = match.gameOver || (board?.isGameOver == true);
                 if (!isGameOver && initialOverlay is null && !force)
                 {
-                    Finish(new
-                    {
-                        ok = false,
-                        returnedToLobby = false,
-                        error = "Match is still in progress (gameOver is false). Finish or concede first, or pass force=true."
-                    });
+                    Finish(ReturnToLobbyResult.Fail("Match is still in progress (gameOver is false). Finish or concede first, or pass force=true."));
                     yield break;
                 }
             }
         }
         catch (Exception ex)
         {
-            Finish(new { ok = false, returnedToLobby = false, error = ex.Message });
+            Finish(ReturnToLobbyResult.Fail(ex.Message));
             yield break;
         }
 
@@ -147,7 +162,7 @@ internal static class ReturnToLobbyController
         {
             bool closedReward = false;
             bool finishNow = false;
-            object? finishPayload = null;
+            ReturnToLobbyResult? finishPayload = null;
             string? fatalError = null;
 
             try
@@ -176,15 +191,15 @@ internal static class ReturnToLobbyController
                         if (cleanLobbyTicks >= 2 || (firstTick && dismissedRewards == 0))
                         {
                             finishNow = true;
-                            finishPayload = new
+                            finishPayload = new ReturnToLobbyResult
                             {
                                 ok = true,
                                 returnedToLobby = true,
                                 inLobby = true,
                                 alreadyInLobby = firstTick && dismissedRewards == 0,
                                 sceneName = ClientContext.GetActiveSceneName(),
-                                dismissedRewards,
-                                continuedResultsOverlay
+                                dismissedRewards = dismissedRewards,
+                                continuedResultsOverlay = continuedResultsOverlay
                             };
                         }
                     }
@@ -238,7 +253,7 @@ internal static class ReturnToLobbyController
 
             if (fatalError is not null)
             {
-                Finish(new { ok = false, returnedToLobby = false, error = fatalError });
+                Finish(ReturnToLobbyResult.Fail(fatalError));
                 yield break;
             }
 
@@ -252,15 +267,15 @@ internal static class ReturnToLobbyController
             yield return new UnityEngine.WaitForSeconds(closedReward ? 0.5f : 0.25f);
         }
 
-        Finish(new
+        Finish(new ReturnToLobbyResult
         {
             ok = false,
             returnedToLobby = false,
             timedOut = true,
             inLobby = ClientContext.IsLobbyReady(),
             sceneName = ClientContext.GetActiveSceneName(),
-            dismissedRewards,
-            continuedResultsOverlay
+            dismissedRewards = dismissedRewards,
+            continuedResultsOverlay = continuedResultsOverlay
         });
     }
 }

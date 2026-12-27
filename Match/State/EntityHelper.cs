@@ -187,7 +187,7 @@ internal static class EntityHelper
         return "Card";
     }
 
-    public static object DescribeEntity(MatchBoard board, string entityId, string? matchId)
+    public static EntitySummary DescribeEntity(MatchBoard board, string entityId, string? matchId)
     {
         var shortId = ShortIdRegistry.ToEntityShortId(matchId, entityId);
         var ent = board.GetEntityByID(entityId);
@@ -195,7 +195,7 @@ internal static class EntityHelper
         {
             var dmg = ce.damageCounters * 10;
             var cardInfo = TryGetCardInfo(ClientContext.SafeGetMatchManager(), ce.entityID);
-            return new
+            return new EntitySummary
             {
                 entityId = shortId,
                 cardName = ce.cardName,
@@ -206,7 +206,7 @@ internal static class EntityHelper
                 types = ce.baseCardType?.Select(t => CardInfoService.ToShortTypeCode(t.ToString())).ToList() ?? new List<string>()
             };
         }
-        return new { entityId = shortId, type = ent?.GetType().Name ?? "Unknown" };
+        return new EntitySummary { entityId = shortId, type = ent?.GetType().Name ?? "Unknown" };
     }
 
     private static string NormalizeEffectType(string rawType)

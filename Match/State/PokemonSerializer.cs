@@ -87,7 +87,7 @@ internal static class PokemonSerializer
         return preview;
     }
 
-    public static object SerializePokemon(CardEntity ce, MatchBoard board, StateInformation stateInfo, string matchId, bool isSelf, bool isActive = false, MatchManager? mm = null)
+    public static PokemonSummary SerializePokemon(CardEntity ce, MatchBoard board, StateInformation stateInfo, string matchId, bool isSelf, bool isActive = false, MatchManager? mm = null)
     {
         var cardInfo = EntityHelper.TryGetCardInfo(mm, ce.entityID);
         var baseHp = ce.cardSource?.hp ?? 0;
@@ -116,19 +116,19 @@ internal static class PokemonSerializer
         var effects = EntityHelper.SerializeEntityEffects(board, ce, stateInfo, cardInfo?.posStatusEffects, cardInfo?.negsStatusEffects);
         var actions = SerializePokemonActions(ce, stateInfo, matchId, isSelf, (isSelf && isActive) ? cardInfo : null);
 
-        return new
+        return new PokemonSummary
         {
             entityId = ShortIdRegistry.ToEntityShortId(matchId, ce.entityID),
             cardSourceId = ce.cardSourceID,
             cardName = ce.cardName,
             stage = ce.cardSource?.cardStage.ToString(),
             types = ce.baseCardType?.Select(t => CardInfoService.ToShortTypeCode(t.ToString())).ToList() ?? new List<string>(),
-            hp,
+            hp = hp,
             baseHp = hp != baseHp ? (int?)baseHp : null,
             damage = dmg > 0 ? (int?)dmg : null,
-            weakness,
-            resistance,
-            retreatCost,
+            weakness = weakness,
+            resistance = resistance,
+            retreatCost = retreatCost,
             baseRetreatCost = retreatCost != baseRetreatCost ? (int?)baseRetreatCost : null,
             energy = energy.Count > 0 ? energy : null,
             tools = tools.Count > 0 ? tools : null,
