@@ -14,7 +14,7 @@ internal static class DebugSnapshot
     private const int MaxHistory = 50;
 
     private static readonly object Sync = new();
-    private static readonly List<object> History = new();
+    private static readonly List<DebugSnapshotPayload> History = new();
     private static readonly JsonSerializerSettings CompactSettings = new()
     {
         Formatting = Formatting.None,
@@ -105,7 +105,7 @@ internal static class DebugSnapshot
         }
     }
 
-    public static object CaptureSnapshot(string source, bool saveToHistory)
+    public static DebugSnapshotPayload CaptureSnapshot(string source, bool saveToHistory)
     {
         var mm = ClientContext.SafeGetMatchManager();
         var match = mm?.currentMatch;
@@ -113,9 +113,7 @@ internal static class DebugSnapshot
         bool inMatch = mm is not null && match is not null && board is not null;
         string sceneName = ClientContext.GetActiveSceneName();
         bool inLobby = !inMatch && ClientContext.IsLobbyReady();
-
-        bool inMatchQueue = false;
-        try { inMatchQueue = NetworkMatchController.inMatchQueue; } catch { }
+        bool inMatchQueue = ClientContext.SafeGetInMatchQueue();
 
         var activeOp = SelectionTracker.Current;
         var activeSelection = GameReflect.GetSelectionRequest(activeOp);
@@ -125,7 +123,7 @@ internal static class DebugSnapshot
             ?? (SelectionTracker.IsMulliganOpen ? "MulliganConfirm" : null);
 
         var flags = inMatch && mm is not null && match is not null && board is not null
-            ? new
+            ? new DebugFlagsPayload
             {
                 isMyTurn = mm.IsMyTurn,
                 isSetupPhase = mm.IsSetupPhase,
@@ -138,26 +136,26 @@ internal static class DebugSnapshot
                 gameOver = match.gameOver || board.isGameOver,
                 turnNumber = BattleLogTracker.CurrentTurn,
                 latestEventSeq = BattleLogTracker.LatestSeq,
-                hasSelection,
-                selectionId,
-                selectionKind,
+                hasSelection = hasSelection,
+                selectionId = selectionId,
+                selectionKind = selectionKind,
                 isMulliganOpen = SelectionTracker.IsMulliganOpen,
                 mulliganMode = SelectionTracker.IsMulliganOpen ? SelectionTracker.ActiveMulliganMode : null
             }
             : null;
 
         int recentSince = Math.Max(0, BattleLogTracker.LatestSeq - 10);
-        var snapshot = new
+        var snapshot = new DebugSnapshotPayload
         {
             ok = true,
             timestamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff"),
-            source,
-            sceneName,
-            inLobby,
-            inMatch,
-            inMatchQueue,
+            source = source,
+            sceneName = sceneName,
+            inLobby = inLobby,
+            inMatch = inMatch,
+            inMatchQueue = inMatchQueue,
             matchId = match?.matchID,
-            flags,
+            flags = flags,
             actions = inMatch ? ActionExecutor.GetActionsPayload() : null,
             state = inMatch ? BoardSerializer.BuildStatePayload(null, false) : null,
             recentEvents = inMatch ? BattleLogTracker.GetCompactEventsSince(recentSince, true) : null
@@ -181,19 +179,19 @@ internal static class DebugSnapshot
         return snapshot;
     }
 
-    public static object GetMarksPayload(int limit = 20)
+    public static DebugMarksPayload GetMarksPayload(int limit = 20)
     {
         int safeLimit = Math.Clamp(limit, 1, MaxHistory);
         lock (Sync)
         {
             int skip = Math.Max(0, History.Count - safeLimit);
             var marks = History.Skip(skip).ToList();
-            return new
+            return new DebugMarksPayload
             {
                 ok = true,
                 logFile = LogFilePath,
                 count = marks.Count,
-                marks
+                marks = marks
             };
         }
     }

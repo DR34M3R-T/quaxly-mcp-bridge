@@ -119,7 +119,7 @@ internal static class CardInfoService
 
         if (db is null)
         {
-            return new { ok = false, error = "CardDatabaseManager is not available." };
+            return ApiError.Fail("CardDatabaseManager is not available.");
         }
 
         var found = new Dictionary<string, CardDataRow>(StringComparer.OrdinalIgnoreCase);
@@ -173,17 +173,17 @@ internal static class CardInfoService
         }
 
         var cards = found.Values.Select(SerializeCardDataRow).ToList();
-        return new
+        return new CardInfoPayload
         {
             ok = true,
             count = cards.Count,
-            cards
+            cards = cards
         };
     }
 
-    private static object SerializeCardDataRow(CardDataRow row)
+    private static CardInfoItem SerializeCardDataRow(CardDataRow row)
     {
-        var actions = new List<object>();
+        var actions = new List<CardActionItem>();
         try
         {
             var infos = row.GetActionInfos()?.ToList();
@@ -193,9 +193,9 @@ internal static class CardInfoService
                 {
                     var name = !string.IsNullOrWhiteSpace(a.LocalizedName) ? a.LocalizedName : a.EnglishName;
                     var desc = !string.IsNullOrWhiteSpace(a.LocalizedDescription) ? a.LocalizedDescription : a.EnglishDescription;
-                    actions.Add(new
+                    actions.Add(new CardActionItem
                     {
-                        name,
+                        name = name,
                         englishName = a.EnglishName,
                         cost = string.IsNullOrEmpty(a.Cost) ? null : a.Cost,
                         dmg = string.IsNullOrWhiteSpace(a.Damage) ? null : a.Damage.Trim(),
@@ -209,7 +209,7 @@ internal static class CardInfoService
             // ignore
         }
 
-        return new
+        return new CardInfoItem
         {
             cardId = row.CardID,
             name = row.LocalizedCardName,
@@ -226,7 +226,7 @@ internal static class CardInfoService
             evolvesFrom = string.IsNullOrWhiteSpace(row.EvolvesFrom) ? null : row.EvolvesFrom,
             evolvesInto = string.IsNullOrWhiteSpace(row.EvolvesInto) ? null : row.EvolvesInto,
             regulationMark = string.IsNullOrWhiteSpace(row.RegulationsSymbol) ? null : row.RegulationsSymbol,
-            actions
+            actions = actions
         };
     }
 

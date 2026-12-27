@@ -10,7 +10,7 @@ internal static class DeckMutation
     {
         if (!UnityMainThreadDispatcher.Exists())
         {
-            return new { ok = false, error = "UnityMainThreadDispatcher is not initialized." };
+            return ApiError.Fail("UnityMainThreadDispatcher is not initialized.");
         }
 
         string? deckName;
@@ -29,17 +29,17 @@ internal static class DeckMutation
         }
         catch (Exception ex)
         {
-            return new { ok = false, error = $"Invalid JSON: {ex.Message}" };
+            return ApiError.Fail($"Invalid JSON: {ex.Message}");
         }
 
         if (string.IsNullOrWhiteSpace(deckName))
         {
-            return new { ok = false, error = "deckName is required." };
+            return ApiError.Fail("deckName is required.");
         }
 
         if (string.IsNullOrWhiteSpace(deckText) && cardsObj is null)
         {
-            return new { ok = false, error = "Provide either deckText or cards map." };
+            return ApiError.Fail("Provide either deckText or cards map.");
         }
 
         var tcs = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -51,7 +51,7 @@ internal static class DeckMutation
                 var inv = PlayerInventoryManager.instance;
                 if (inv is null)
                 {
-                    tcs.TrySetResult(new { ok = false, error = "PlayerInventoryManager is not available (client not logged in yet)." });
+                    tcs.TrySetResult(ApiError.Fail("PlayerInventoryManager is not available (client not logged in yet)."));
                     return;
                 }
 
@@ -62,7 +62,7 @@ internal static class DeckMutation
                 {
                     if (!DeckPatcher.TryParseDeckText(deckText, out cards, out invalidImportLines, out var parseErr))
                     {
-                        tcs.TrySetResult(new { ok = false, error = parseErr, invalidImportLines });
+                        tcs.TrySetResult(new DeckMutationPayload { ok = false, error = parseErr, invalidImportLines = invalidImportLines });
                         return;
                     }
                 }
@@ -70,7 +70,7 @@ internal static class DeckMutation
                 {
                     if (!DeckPatcher.TryParseCardsMap(cardsObj!, out cards, out var mapErr))
                     {
-                        tcs.TrySetResult(new { ok = false, error = mapErr });
+                        tcs.TrySetResult(ApiError.Fail(mapErr));
                         return;
                     }
                 }
@@ -135,7 +135,7 @@ internal static class DeckMutation
 
                 if (saveErr is not null || string.IsNullOrEmpty(persisted.id))
                 {
-                    tcs.TrySetResult(new
+                    tcs.TrySetResult(new DeckMutationPayload
                     {
                         ok = false,
                         created = false,
@@ -159,30 +159,30 @@ internal static class DeckMutation
                     }
                 }
 
-                tcs.TrySetResult(new
+                tcs.TrySetResult(new DeckMutationPayload
                 {
                     ok = true,
                     created = true,
                     deckId = persisted.id,
                     deckName = persisted.deckName,
                     size = persisted.size,
-                    setActiveSuccess,
-                    playableModes = validation.playableModes,
-                    missingCards = validation.missingCards.Count > 0 ? validation.missingCards : null,
-                    validationErrors = validation.validationErrors.Count > 0 ? validation.validationErrors : null,
+                    setActiveSuccess = setActiveSuccess,
+                    playableModes = validation.PlayableModes,
+                    missingCards = validation.MissingCards.Count > 0 ? validation.MissingCards : null,
+                    validationErrors = validation.ValidationErrors.Count > 0 ? validation.ValidationErrors : null,
                     invalidImportLines = invalidImportLines.Count > 0 ? invalidImportLines : null,
                     deckText = DeckHelpers.SafeExportDeckText(persisted)
                 });
             }
             catch (Exception ex)
             {
-                tcs.TrySetResult(new { ok = false, error = $"Failed to save deck: {ex.Message}" });
+                tcs.TrySetResult(ApiError.Fail($"Failed to save deck: {ex.Message}"));
             }
         });
 
         if (!tcs.Task.Wait(TimeSpan.FromSeconds(10)))
         {
-            return new { ok = false, error = "Timed out waiting for deck save to complete." };
+            return ApiError.Fail("Timed out waiting for deck save to complete.");
         }
 
         return tcs.Task.GetAwaiter().GetResult();
@@ -193,12 +193,12 @@ internal static class DeckMutation
         var inv = PlayerInventoryManager.instance;
         if (inv is null)
         {
-            return new { ok = false, error = "PlayerInventoryManager is not available (client not logged in yet)." };
+            return ApiError.Fail("PlayerInventoryManager is not available (client not logged in yet).");
         }
 
         if (!DeckHelpers.TryParseJsonBody(body, out var json, out var jsonErr))
         {
-            return new { ok = false, error = jsonErr };
+            return ApiError.Fail(jsonErr);
         }
 
         var deckId = json.Value<string>("deckId")?.Trim();
@@ -210,7 +210,7 @@ internal static class DeckMutation
 
         if (string.IsNullOrWhiteSpace(deckId) && string.IsNullOrWhiteSpace(deckName))
         {
-            return new { ok = false, error = "Provide exact deckId or exact deckName to locate the deck." };
+            return ApiError.Fail("Provide exact deckId or exact deckName to locate the deck.");
         }
 
         var rawDecks = new Dictionary<string, DeckInfo>();
@@ -224,7 +224,7 @@ internal static class DeckMutation
         }
         if (deck is null)
         {
-            return new { ok = false, error = "Target deck not found." };
+            return ApiError.Fail("Target deck not found.");
         }
 
         int mutationModes = (!string.IsNullOrWhiteSpace(deckText) ? 1 : 0)
@@ -232,7 +232,7 @@ internal static class DeckMutation
             + (changesArr is not null ? 1 : 0);
         if (mutationModes > 1)
         {
-            return new { ok = false, error = "Provide at most one of deckText, cards, or changes." };
+            return ApiError.Fail("Provide at most one of deckText, cards, or changes.");
         }
 
         List<string> invalidImportLines = new();
@@ -244,25 +244,25 @@ internal static class DeckMutation
         {
             if (!DeckPatcher.TryParseDeckText(deckText, out updatedCards, out invalidImportLines, out var parseErr))
             {
-                return new { ok = false, error = parseErr, invalidImportLines };
+                return new DeckMutationPayload { ok = false, error = parseErr, invalidImportLines = invalidImportLines };
             }
         }
         else if (cardsObj is not null)
         {
             if (!DeckPatcher.TryParseCardsMap(cardsObj, out updatedCards, out var mapErr))
             {
-                return new { ok = false, error = mapErr };
+                return ApiError.Fail(mapErr);
             }
         }
         else if (changesArr is not null)
         {
             if (!DeckPatcher.TryApplyChanges(updatedCards, changesArr, out var changeErr))
             {
-                return new { ok = false, error = changeErr };
+                return ApiError.Fail(changeErr);
             }
             if (updatedCards.Count == 0)
             {
-                return new { ok = false, error = "Changes produced an empty deck (0 cards)." };
+                return ApiError.Fail("Changes produced an empty deck (0 cards).");
             }
         }
 
@@ -290,19 +290,19 @@ internal static class DeckMutation
             deck.cards = origCards;
             deck.valid = origValid;
             deck.validExpanded = origValidExpanded;
-            return new { ok = false, error = $"Failed to update deck: {ex.Message}" };
+            return ApiError.Fail($"Failed to update deck: {ex.Message}");
         }
 
-        return new
+        return new DeckMutationPayload
         {
             ok = true,
             updated = true,
             deckId = deck.id,
             deckName = deck.deckName,
             size = deck.size,
-            playableModes = validation.playableModes,
-            missingCards = validation.missingCards.Count > 0 ? validation.missingCards : null,
-            validationErrors = validation.validationErrors.Count > 0 ? validation.validationErrors : null,
+            playableModes = validation.PlayableModes,
+            missingCards = validation.MissingCards.Count > 0 ? validation.MissingCards : null,
+            validationErrors = validation.ValidationErrors.Count > 0 ? validation.ValidationErrors : null,
             invalidImportLines = invalidImportLines.Count > 0 ? invalidImportLines : null,
             deckText = DeckHelpers.SafeExportDeckText(deck)
         };
@@ -313,19 +313,19 @@ internal static class DeckMutation
         var inv = PlayerInventoryManager.instance;
         if (inv is null)
         {
-            return new { ok = false, error = "PlayerInventoryManager is not available (client not logged in yet)." };
+            return ApiError.Fail("PlayerInventoryManager is not available (client not logged in yet).");
         }
 
         if (!DeckHelpers.TryParseJsonBody(body, out var json, out var jsonErr))
         {
-            return new { ok = false, error = jsonErr };
+            return ApiError.Fail(jsonErr);
         }
 
         var deckId = json.Value<string>("deckId")?.Trim();
         var deckName = json.Value<string>("deckName")?.Trim();
         if (string.IsNullOrWhiteSpace(deckId) && string.IsNullOrWhiteSpace(deckName))
         {
-            return new { ok = false, error = "Provide exact deckId or exact deckName to delete a deck." };
+            return ApiError.Fail("Provide exact deckId or exact deckName to delete a deck.");
         }
 
         var rawDecks = new Dictionary<string, DeckInfo>();
@@ -339,7 +339,7 @@ internal static class DeckMutation
         }
         if (found is null)
         {
-            return new { ok = false, error = "Deck not found." };
+            return ApiError.Fail("Deck not found.");
         }
 
         try
@@ -348,10 +348,10 @@ internal static class DeckMutation
         }
         catch (Exception ex)
         {
-            return new { ok = false, error = $"Failed to delete deck: {ex.Message}" };
+            return ApiError.Fail($"Failed to delete deck: {ex.Message}");
         }
 
-        return new
+        return new DeckMutationPayload
         {
             ok = true,
             deleted = true,
@@ -360,7 +360,7 @@ internal static class DeckMutation
         };
     }
 
-    private static object? TryResolveExactDeck(
+    private static DeckMutationPayload? TryResolveExactDeck(
         Dictionary<string, DeckInfo> decks,
         string? deckId,
         string? deckName,
@@ -386,11 +386,11 @@ internal static class DeckMutation
             }
             if (exactMatches.Count > 1)
             {
-                return new
+                return new DeckMutationPayload
                 {
                     ok = false,
                     error = "Multiple decks share that exact name; pass deckId instead.",
-                    matches = exactMatches.Select(d => new { id = d.id, name = d.deckName }).ToList()
+                    matches = exactMatches.Select(d => new DeckIdName { id = d.id, name = d.deckName }).ToList()
                 };
             }
 
@@ -398,9 +398,9 @@ internal static class DeckMutation
                 .Where(d => !string.IsNullOrEmpty(d.deckName) &&
                             d.deckName.IndexOf(deckName, StringComparison.OrdinalIgnoreCase) >= 0)
                 .Take(5)
-                .Select(d => new { id = d.id, name = d.deckName })
+                .Select(d => new DeckIdName { id = d.id, name = d.deckName })
                 .ToList();
-            return new
+            return new DeckMutationPayload
             {
                 ok = false,
                 error = $"No deck matched that exact name (refusing substring {operation} for safety).",

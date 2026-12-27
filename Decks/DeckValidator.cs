@@ -6,15 +6,7 @@ namespace Quaxly.McpBridge.Decks;
 
 internal static class DeckValidator
 {
-    internal static (
-        bool validStandard,
-        bool validExpanded,
-        bool validTrainerTrials,
-        bool validIgnoreUnowned,
-        object playableModes,
-        List<object> missingCards,
-        List<string> validationErrors)
-        ValidateAndCheckOwnership(PlayerInventoryManager inv, DeckInfo deck, bool mutateDeck = true)
+    internal static DeckValidationResult ValidateAndCheckOwnership(PlayerInventoryManager inv, DeckInfo deck, bool mutateDeck = true)
     {
         bool validStandard = false;
         bool validStandardIgnoreUnowned = false;
@@ -22,7 +14,7 @@ internal static class DeckValidator
         bool validExpandedIgnoreUnowned = false;
         bool validTrainerTrials = false;
         bool validTrainerTrialsIgnoreUnowned = false;
-        var missingCards = new List<object>();
+        var missingCards = new List<MissingCardInfo>();
         var validationErrors = new List<string>();
 
         var ownedProvider = inv.OwnedCardQuantityProvider;
@@ -45,12 +37,12 @@ internal static class DeckValidator
 
                 if (owned < kv.Value)
                 {
-                    missingCards.Add(new
+                    missingCards.Add(new MissingCardInfo
                     {
                         cardId = kv.Key,
                         name = CardInfoService.GetCardNameBySourceId(kv.Key),
                         needed = kv.Value,
-                        owned
+                        owned = owned
                     });
                 }
             }
@@ -138,20 +130,22 @@ internal static class DeckValidator
         if (validStandardIgnoreUnowned) friendMatch.Add("std");
         if (validExpandedIgnoreUnowned) friendMatch.Add("exp");
 
-        var playableModes = new
+        var playableModes = new PlayableModes
         {
-            validRule,
-            friendMatch,
+            validRule = validRule,
+            friendMatch = friendMatch,
             testDeck = validStandardIgnoreUnowned || validExpandedIgnoreUnowned || validTrainerTrialsIgnoreUnowned || deck.size == 60
         };
 
-        return (
-            validStandard,
-            validExpanded,
-            validTrainerTrials,
-            validStandardIgnoreUnowned,
-            playableModes,
-            missingCards,
-            validationErrors);
+        return new DeckValidationResult
+        {
+            ValidStandard = validStandard,
+            ValidExpanded = validExpanded,
+            ValidTrainerTrials = validTrainerTrials,
+            ValidIgnoreUnowned = validStandardIgnoreUnowned,
+            PlayableModes = playableModes,
+            MissingCards = missingCards,
+            ValidationErrors = validationErrors
+        };
     }
 }

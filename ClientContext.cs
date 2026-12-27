@@ -2,6 +2,26 @@ using Quaxly.McpBridge.Match.Lifecycle;
 
 namespace Quaxly.McpBridge;
 
+internal sealed class ApiError
+{
+    public bool ok { get; set; }
+    public string? error { get; set; }
+
+    public static ApiError Fail(string? error) => new() { ok = false, error = error };
+}
+
+internal sealed class HealthPayload
+{
+    public bool ok { get; set; }
+    public string plugin { get; set; } = string.Empty;
+    public string version { get; set; } = string.Empty;
+    public string sceneName { get; set; } = string.Empty;
+    public bool inLobby { get; set; }
+    public bool inMatch { get; set; }
+    public bool inMatchQueue { get; set; }
+    public string? matchId { get; set; }
+}
+
 internal static class ClientContext
 {
     public static MatchManager? SafeGetMatchManager()
@@ -56,20 +76,20 @@ internal static class ClientContext
         }
     }
 
-    public static object BuildHealthPayload()
+    public static HealthPayload BuildHealthPayload()
     {
         var mm = SafeGetMatchManager();
         var match = mm?.currentMatch;
         var board = GameReflect.GetBoardState(match);
         bool inMatch = mm is not null && match is not null && board is not null;
-        return new
+        return new HealthPayload
         {
             ok = true,
             plugin = Metadata.PluginId,
             version = Metadata.PluginVersion,
             sceneName = GetActiveSceneName(),
             inLobby = !inMatch && IsLobbyReady(),
-            inMatch,
+            inMatch = inMatch,
             inMatchQueue = SafeGetInMatchQueue(),
             matchId = match?.matchID
         };

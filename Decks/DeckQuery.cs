@@ -17,7 +17,7 @@ internal static class DeckQuery
         var inv = PlayerInventoryManager.instance;
         if (inv is null)
         {
-            return new { ok = false, error = "PlayerInventoryManager is not available (client not logged in yet)." };
+            return ApiError.Fail("PlayerInventoryManager is not available (client not logged in yet).");
         }
 
         var rawDecks = new Dictionary<string, DeckInfo>();
@@ -66,20 +66,20 @@ internal static class DeckQuery
 
         int remainingCount = Math.Max(0, totalCount - (skip + list.Count));
 
-        return new
+        return new DeckListPayload
         {
             ok = true,
-            activeDecks = new
+            activeDecks = new ActiveDecksInfo
             {
                 Standard = activeStandardId,
                 Expanded = activeExpandedId,
                 TrainerTrials = activeTrainerTrialsId
             },
-            totalCount,
+            totalCount = totalCount,
             page = safePage,
             pageSize = safePageSize,
             count = list.Count,
-            remainingCount,
+            remainingCount = remainingCount,
             hasMore = remainingCount > 0,
             decks = list
         };
@@ -89,12 +89,12 @@ internal static class DeckQuery
     {
         if (!UnityMainThreadDispatcher.Exists())
         {
-            return new { ok = false, error = "UnityMainThreadDispatcher is not initialized." };
+            return ApiError.Fail("UnityMainThreadDispatcher is not initialized.");
         }
 
         if (!DeckHelpers.TryParseJsonBody(body, out var json, out var jsonErr))
         {
-            return new { ok = false, error = jsonErr };
+            return ApiError.Fail(jsonErr);
         }
 
         var deckId = json.Value<string>("deckId");
@@ -110,7 +110,7 @@ internal static class DeckQuery
                 var inv = PlayerInventoryManager.instance;
                 if (inv is null)
                 {
-                    tcs.TrySetResult(new { ok = false, error = "PlayerInventoryManager is not available." });
+                    tcs.TrySetResult(ApiError.Fail("PlayerInventoryManager is not available."));
                     return;
                 }
 
@@ -119,13 +119,13 @@ internal static class DeckQuery
                 var decks = rawDecks ?? new Dictionary<string, DeckInfo>();
                 if (!DeckHelpers.TryFindDeck(decks, deckId, deckName, out var deck, allowSubstringFallback: true) || deck is null)
                 {
-                    tcs.TrySetResult(new { ok = false, error = "Deck not found. Call GET /decks to inspect available IDs and names." });
+                    tcs.TrySetResult(ApiError.Fail("Deck not found. Call GET /decks to inspect available IDs and names."));
                     return;
                 }
 
                 inv.SetActiveDeck(mode, deck.id, success =>
                 {
-                    tcs.TrySetResult(new
+                    tcs.TrySetResult(new SelectDeckPayload
                     {
                         ok = success,
                         deckId = deck.id,
@@ -137,19 +137,19 @@ internal static class DeckQuery
             }
             catch (Exception ex)
             {
-                tcs.TrySetResult(new { ok = false, error = ex.Message });
+                tcs.TrySetResult(ApiError.Fail(ex.Message));
             }
         });
 
         if (!tcs.Task.Wait(TimeSpan.FromSeconds(8)))
         {
-            return new { ok = false, error = "Timed out waiting for SetActiveDeck callback." };
+            return ApiError.Fail("Timed out waiting for SetActiveDeck callback.");
         }
 
         return tcs.Task.GetAwaiter().GetResult();
     }
 
-    private static object SerializeDeck(
+    private static DeckItemPayload SerializeDeck(
         PlayerInventoryManager inv,
         DeckInfo d,
         string? activeStandardId,
@@ -157,55 +157,37 @@ internal static class DeckQuery
         bool includeCards,
         bool runValidation)
     {
-        if (includeCards)
-        {
-            if (runValidation)
-            {
-                var validation = DeckValidator.ValidateAndCheckOwnership(inv, d, mutateDeck: false);
-                return new
-                {
-                    id = d.id,
-                    name = d.deckName,
-                    size = d.size,
-                    validStandard = d.valid,
-                    validExpanded = d.validExpanded,
-                    starred = d.starred ? (bool?)true : null,
-                    isActiveStandard = d.id == activeStandardId ? (bool?)true : null,
-                    isActiveExpanded = d.id == activeExpandedId ? (bool?)true : null,
-                    playableModes = validation.playableModes,
-                    missingCards = validation.missingCards.Count > 0 ? validation.missingCards : null,
-                    cards = d.cards,
-                    deckText = DeckHelpers.SafeExportDeckText(d)
-                };
-            }
-
-            return new
-            {
-                id = d.id,
-                name = d.deckName,
-                size = d.size,
-                validStandard = d.valid,
-                validExpanded = d.validExpanded,
-                starred = d.starred ? (bool?)true : null,
-                isActiveStandard = d.id == activeStandardId ? (bool?)true : null,
-                isActiveExpanded = d.id == activeExpandedId ? (bool?)true : null,
-                cards = d.cards,
-                deckText = DeckHelpers.SafeExportDeckText(d)
-            };
-        }
-
-        var previewCards = GetPreviewCardNames(d, 2);
-        return new
+        var item = new DeckItemPayload
         {
             id = d.id,
             name = d.deckName,
             size = d.size,
             validStandard = d.valid,
             validExpanded = d.validExpanded,
-            starred = d.starred ? (bool?)true : null,
-            isActiveStandard = d.id == activeStandardId ? (bool?)true : null,
-            previewCards = previewCards.Count > 0 ? previewCards : null
+            starred = d.starred ? true : null,
+            isActiveStandard = d.id == activeStandardId ? true : null
         };
+
+        if (includeCards)
+        {
+            item.isActiveExpanded = d.id == activeExpandedId ? true : null;
+            item.cards = d.cards;
+            item.deckText = DeckHelpers.SafeExportDeckText(d);
+
+            if (runValidation)
+            {
+                var validation = DeckValidator.ValidateAndCheckOwnership(inv, d, mutateDeck: false);
+                item.playableModes = validation.PlayableModes;
+                item.missingCards = validation.MissingCards.Count > 0 ? validation.MissingCards : null;
+            }
+        }
+        else
+        {
+            var previewCards = GetPreviewCardNames(d, 2);
+            item.previewCards = previewCards.Count > 0 ? previewCards : null;
+        }
+
+        return item;
     }
 
     private static List<string> GetPreviewCardNames(DeckInfo d, int maxDistinct)

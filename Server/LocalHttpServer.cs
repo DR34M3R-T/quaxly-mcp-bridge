@@ -71,7 +71,7 @@ internal sealed class LocalHttpServer
                 var (method, path, body) = ReadHttpRequest(stream);
                 if (method is null || path is null)
                 {
-                    WriteJsonResponse(stream, 400, new { ok = false, error = "Malformed HTTP request" });
+                    WriteJsonResponse(stream, 400, ApiError.Fail("Malformed HTTP request"));
                     return;
                 }
 
@@ -182,7 +182,7 @@ internal sealed class LocalHttpServer
                     }
                     default:
                         statusCode = 404;
-                        payload = new { ok = false, error = $"Unknown route: {method} {route}" };
+                        payload = ApiError.Fail($"Unknown route: {method} {route}");
                         break;
                 }
 
@@ -192,7 +192,7 @@ internal sealed class LocalHttpServer
             {
                 try
                 {
-                    WriteJsonResponse(stream, 500, new { ok = false, error = ex.Message });
+                    WriteJsonResponse(stream, 500, ApiError.Fail(ex.Message));
                 }
                 catch
                 {

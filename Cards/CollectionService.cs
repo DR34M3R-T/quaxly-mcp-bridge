@@ -18,13 +18,13 @@ internal static class CollectionService
         var inv = PlayerInventoryManager.instance;
         if (inv is null)
         {
-            return new { ok = false, error = "PlayerInventoryManager is not available (client not logged in yet)." };
+            return ApiError.Fail("PlayerInventoryManager is not available (client not logged in yet).");
         }
 
         var ownedProvider = inv.OwnedCardQuantityProvider;
         if (ownedProvider is null)
         {
-            return new { ok = false, error = "OwnedCardQuantityProvider is not available yet." };
+            return ApiError.Fail("OwnedCardQuantityProvider is not available yet.");
         }
 
         CardDatabaseManager? db;
@@ -39,14 +39,14 @@ internal static class CollectionService
 
         if (db is null)
         {
-            return new { ok = false, error = "CardDatabaseManager is not available." };
+            return ApiError.Fail("CardDatabaseManager is not available.");
         }
 
         bool hasIds = ids.Any(x => !string.IsNullOrWhiteSpace(x));
         bool hasQuery = !string.IsNullOrWhiteSpace(query);
         if (!hasIds && !hasQuery)
         {
-            return new { ok = false, error = "Provide query or ids to search collection." };
+            return ApiError.Fail("Provide query or ids to search collection.");
         }
 
         int safeLimit = Math.Clamp(limit, 1, 100);
@@ -80,7 +80,7 @@ internal static class CollectionService
             }
             catch (Exception ex)
             {
-                return new { ok = false, error = $"Collection search failed: {ex.Message}" };
+                return ApiError.Fail($"Collection search failed: {ex.Message}");
             }
         }
 
@@ -89,7 +89,7 @@ internal static class CollectionService
         var dvm = DeckValidationManager.instance;
         if (!string.IsNullOrWhiteSpace(normalizedFormat) && dvm is null)
         {
-            return new { ok = false, error = "DeckValidationManager is not initialized yet; cannot filter by format." };
+            return ApiError.Fail("DeckValidationManager is not initialized yet; cannot filter by format.");
         }
         var filtered = new List<(CardDataRow row, int owned, bool exactMatch, List<string> formats)>();
 
@@ -169,7 +169,7 @@ internal static class CollectionService
         int totalMatches = ordered.Count;
         var cards = ordered
             .Take(safeLimit)
-            .Select(x => new
+            .Select(x => new CollectionCardItem
             {
                 cardId = x.row.CardID,
                 name = !string.IsNullOrWhiteSpace(x.row.EnglishCardName) ? x.row.EnglishCardName : x.row.LocalizedCardName,
@@ -182,12 +182,12 @@ internal static class CollectionService
             })
             .ToList();
 
-        return new
+        return new CollectionSearchPayload
         {
             ok = true,
-            totalMatches,
+            totalMatches = totalMatches,
             count = cards.Count,
-            cards
+            cards = cards
         };
     }
 
