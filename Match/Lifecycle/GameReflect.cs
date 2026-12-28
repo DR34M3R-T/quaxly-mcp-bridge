@@ -19,6 +19,9 @@ internal static class GameReflect
     private static readonly FieldInfo? AssociatedMenuField =
         AccessTools.Field(typeof(InputRequestOperation), "associatedSelectionMenu");
 
+    private static readonly FieldInfo? OpenerRequestHandlerField =
+        AccessTools.Field(typeof(SelectionOverlayOpener), "requestHandler");
+
     private static readonly FieldInfo? OperationField =
         AccessTools.Field(typeof(InputRequestOperation), "operation");
 
@@ -36,6 +39,9 @@ internal static class GameReflect
 
     public static ISelectionRequestHandler? GetAssociatedMenu(InputRequestOperation? op) =>
         op is null ? null : AssociatedMenuField?.GetValue(op) as ISelectionRequestHandler;
+
+    public static ISelectionRequestHandler? GetOpenerRequestHandler(SelectionOverlayOpener? opener) =>
+        opener is null ? null : OpenerRequestHandlerField?.GetValue(opener) as ISelectionRequestHandler;
 
     public static MatchOperationResult? GetOperation(InputRequestOperation? op) =>
         op is null ? null : OperationField?.GetValue(op) as MatchOperationResult;

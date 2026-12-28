@@ -145,19 +145,68 @@ internal static class SelectionExecutor
         // Dismiss open Unity UI menu, invoke OnFinished with the original selectionRequest
         // reference so InputRequestOperation completes cleanly, then send the answered
         // selection via MatchUserOperations.SelectInput.
-        try
-        {
-            GameReflect.GetAssociatedMenu(activeOp)?.DismissSelectionMenuByInterrupt();
-        }
-        catch (Exception ex)
-        {
-            Metadata.Log.Warning($"DismissSelectionMenuByInterrupt warning: {ex.Message}");
-        }
+        TryDismissSelectionMenu(activeOp, activeSelection);
 
         GameReflect.InvokeOnFinished(activeOp, activeSelection);
         SelectionTracker.ClearIfMatches(activeOp);
         MatchUserOperations.SelectInput(answered, matchId);
 
         return ApiResult.Ok($"Selection resolved ({answered.variableSelection?.GetType().Name})");
+    }
+
+    private static void TryDismissSelectionMenu(InputRequestOperation activeOp, PlayerSelection activeSelection)
+    {
+        try
+        {
+            var menu = GameReflect.GetAssociatedMenu(activeOp);
+            if (menu is not null)
+            {
+                menu.DismissSelectionMenuByInterrupt();
+                return;
+            }
+
+            Metadata.Log.Warning($"associatedSelectionMenu was null for selection {activeSelection.selectionID}; attempting fallback dismissal via SelectionOverlayOpener.");
+            var opener = SelectionOverlayOpener.instance;
+            if (opener is null) return;
+
+            var bySelection = activeSelection.variableSelection?.variableSelectionSettings is { } settings
+                ? opener.GetBattleMenu(settings.selectionMethod)
+                : null;
+            if (bySelection is ISelectionRequestHandler selectionHandler && IsMenuOpen(bySelection))
+            {
+                selectionHandler.DismissSelectionMenuByInterrupt();
+                Metadata.Log.Warning($"Fallback dismissed {bySelection.GetType().Name} for selection {activeSelection.selectionID}.");
+                return;
+            }
+
+            var prizeMenu = opener.GetBattleMenu<PrizeCardSelectionMenu>();
+            if (prizeMenu is not null && prizeMenu.IsOpen)
+            {
+                prizeMenu.DismissSelectionMenuByInterrupt();
+                Metadata.Log.Warning($"Fallback dismissed PrizeCardSelectionMenu for selection {activeSelection.selectionID}.");
+                return;
+            }
+
+            var openerHandler = GameReflect.GetOpenerRequestHandler(opener);
+            if (openerHandler is not null &&
+                (openerHandler is not UnityEngine.Component comp || comp.gameObject.activeInHierarchy))
+            {
+                openerHandler.DismissSelectionMenuByInterrupt();
+                Metadata.Log.Warning($"Fallback dismissed {openerHandler.GetType().Name} via requestHandler for selection {activeSelection.selectionID}.");
+            }
+        }
+        catch (Exception ex)
+        {
+            Metadata.Log.Warning($"DismissSelectionMenuByInterrupt warning: {ex.Message}");
+        }
+    }
+
+    private static bool IsMenuOpen(BattleMenu menu)
+    {
+        if (menu is PrizeCardSelectionMenu prizeMenu)
+        {
+            return prizeMenu.IsOpen;
+        }
+        return menu.gameObject != null && menu.gameObject.activeInHierarchy;
     }
 }
