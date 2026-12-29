@@ -5,6 +5,18 @@ All notable changes to `Quaxly.McpBridge` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.2] - 2026-12-30
+
+### Fixed
+- `SelectionExecutor` 关闭 `ActivePromotionDragMenu` 时安全关闭 `messageBar` 并清理 `initialActiveCard`，修复多备战撤退后横幅残留及下次昏厥换人 3D 卡位重叠。
+- `SelectionExecutor` 在 `associatedSelectionMenu == null` 时通过 `SelectionOverlayOpener` 兜底关闭已打开的选牌弹窗。
+- 修复 `search_collection` 的训练家子类型识别（`Supporter`/`Item`/`Tool`/`Stadium`）、省略非宝可梦卡的 `"stage": "<null>"`、`CardInfoService.StripRichText` 还原 `<sprite=...>` 属性图标。
+- 修复撤退弃能 `EntitySelection` 误带 `"hp": 0` 及 Setup 切 T1 时的 1 帧标志位滞后。
+
+### Changed
+- 瘦身 `EntitySelection` 载荷（移除 `details.originCard`、同区 `pos` 提升至组级、单 `groupTag` 去重、公开区省略 `unavailable`）。
+- 将 `F9` 诊断快照默认路径统一至 `~/.ptcg-mcp/debug/bridge-snapshots.jsonl`（支持 `PTCG_MCP_DEBUG_DIR` 覆盖）。
+
 ## [0.3.1] - 2026-12-28
 
 ### Changed
