@@ -1,3 +1,5 @@
+using System.Reflection;
+using HarmonyLib;
 using MatchLogic;
 using Quaxly.McpBridge.Match.Actions;
 using Quaxly.McpBridge.Match.Lifecycle;
@@ -145,7 +147,7 @@ internal static class SelectionExecutor
         // Dismiss open Unity UI menu, invoke OnFinished with the original selectionRequest
         // reference so InputRequestOperation completes cleanly, then send the answered
         // selection via MatchUserOperations.SelectInput.
-        TryDismissSelectionMenu(activeOp, activeSelection);
+        TryDismissSelectionMenu(activeOp, activeSelection, answered);
 
         GameReflect.InvokeOnFinished(activeOp, activeSelection);
         SelectionTracker.ClearIfMatches(activeOp);
@@ -154,14 +156,90 @@ internal static class SelectionExecutor
         return ApiResult.Ok($"Selection resolved ({answered.variableSelection?.GetType().Name})");
     }
 
-    private static void TryDismissSelectionMenu(InputRequestOperation activeOp, PlayerSelection activeSelection)
+    private static FieldInfo? _promoMessageBarField;
+    private static FieldInfo? _promoInitialActiveCardField;
+    private static MethodInfo? _messageBarCloseMethod;
+    private static bool _promoReflectionInitialized;
+
+    internal static bool HasSelectedEntity(PlayerSelection? answered)
+    {
+        if (answered?.variableSelection is not EntitySelection es || es.selectionGroups is null)
+        {
+            return false;
+        }
+        foreach (var group in es.selectionGroups)
+        {
+            if (group?.selectedOptions is { Count: > 0 })
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void EnsurePromotionMenuReflection(Type menuType)
+    {
+        if (_promoReflectionInitialized) return;
+        _promoReflectionInitialized = true;
+        _promoMessageBarField = AccessTools.Field(menuType, "messageBar");
+        _promoInitialActiveCardField = AccessTools.Field(menuType, "initialActiveCard");
+        var barType = _promoMessageBarField?.FieldType ?? AccessTools.TypeByName("CentralMessageBar");
+        if (barType is not null)
+        {
+            _messageBarCloseMethod = AccessTools.Method(barType, "Close");
+        }
+    }
+
+    private static void DismissHandler(ISelectionRequestHandler handler, PlayerSelection answered)
+    {
+        var handlerType = handler.GetType();
+        if (!string.Equals(handlerType.Name, "ActivePromotionDragMenu", StringComparison.Ordinal))
+        {
+            handler.DismissSelectionMenuByInterrupt();
+            return;
+        }
+
+        EnsurePromotionMenuReflection(handlerType);
+
+        try
+        {
+            var messageBar = _promoMessageBarField?.GetValue(handler);
+            if (messageBar is not null && _messageBarCloseMethod is not null)
+            {
+                _messageBarCloseMethod.Invoke(messageBar, null);
+            }
+        }
+        catch (Exception ex)
+        {
+            Metadata.Log.Warning($"ActivePromotionDragMenu messageBar.Close warning: {ex.Message}");
+        }
+
+        if (HasSelectedEntity(answered))
+        {
+            _promoInitialActiveCardField?.SetValue(handler, null);
+        }
+
+        try
+        {
+            handler.DismissSelectionMenuByInterrupt();
+        }
+        finally
+        {
+            _promoInitialActiveCardField?.SetValue(handler, null);
+        }
+    }
+
+    private static void TryDismissSelectionMenu(
+        InputRequestOperation activeOp,
+        PlayerSelection activeSelection,
+        PlayerSelection answered)
     {
         try
         {
             var menu = GameReflect.GetAssociatedMenu(activeOp);
             if (menu is not null)
             {
-                menu.DismissSelectionMenuByInterrupt();
+                DismissHandler(menu, answered);
                 return;
             }
 
@@ -174,7 +252,7 @@ internal static class SelectionExecutor
                 : null;
             if (bySelection is ISelectionRequestHandler selectionHandler && IsMenuOpen(bySelection))
             {
-                selectionHandler.DismissSelectionMenuByInterrupt();
+                DismissHandler(selectionHandler, answered);
                 Metadata.Log.Warning($"Fallback dismissed {bySelection.GetType().Name} for selection {activeSelection.selectionID}.");
                 return;
             }
@@ -182,7 +260,7 @@ internal static class SelectionExecutor
             var prizeMenu = opener.GetBattleMenu<PrizeCardSelectionMenu>();
             if (prizeMenu is not null && prizeMenu.IsOpen)
             {
-                prizeMenu.DismissSelectionMenuByInterrupt();
+                DismissHandler(prizeMenu, answered);
                 Metadata.Log.Warning($"Fallback dismissed PrizeCardSelectionMenu for selection {activeSelection.selectionID}.");
                 return;
             }
@@ -191,7 +269,7 @@ internal static class SelectionExecutor
             if (openerHandler is not null &&
                 (openerHandler is not UnityEngine.Component comp || comp.gameObject.activeInHierarchy))
             {
-                openerHandler.DismissSelectionMenuByInterrupt();
+                DismissHandler(openerHandler, answered);
                 Metadata.Log.Warning($"Fallback dismissed {openerHandler.GetType().Name} via requestHandler for selection {activeSelection.selectionID}.");
             }
         }
