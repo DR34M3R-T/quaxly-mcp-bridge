@@ -86,6 +86,9 @@ internal static class ActionExecutor
         }
     }
 
+    internal static bool IsSetupTransitionLag(bool isSetupPhase, bool isMyTurn, int currentTurn, bool hasNonSetupAction) =>
+        isSetupPhase && (currentTurn >= 1 || (!isMyTurn && hasNonSetupAction));
+
     private static List<MainActionItem> EnumerateMainActions(MatchManager mm, MatchInfo match, MatchBoard board)
     {
         var list = new List<MainActionItem>();
@@ -110,6 +113,66 @@ internal static class ActionExecutor
         var oppPokemon = new List<CardEntity>();
         if (oppActive is not null) oppPokemon.Add(oppActive);
         oppPokemon.AddRange(oppBench);
+
+        if (mm.IsSetupPhase)
+        {
+            if (IsSetupTransitionLag(true, mm.IsMyTurn, BattleLogTracker.CurrentTurn, false))
+            {
+                return list;
+            }
+            if (!mm.IsMyTurn)
+            {
+                bool hasAttachDuringSetupLag = false;
+                foreach (var card in selfHand)
+                {
+                    foreach (var target in myPokemon)
+                    {
+                        if (TryCan(() => MatchUserOperations.CanAttachCard(card.entityID, target.entityID, matchId, accountId, default)))
+                        {
+                            hasAttachDuringSetupLag = true;
+                            break;
+                        }
+                    }
+                    if (hasAttachDuringSetupLag) break;
+                }
+                if (IsSetupTransitionLag(true, false, BattleLogTracker.CurrentTurn, hasAttachDuringSetupLag))
+                {
+                    return list;
+                }
+            }
+
+            foreach (var card in selfHand)
+            {
+                var shortCardId = ShortIdRegistry.ToEntityShortId(matchId, card.entityID);
+                if (TryCan(() => MatchUserOperations.CanPlaceCard(card.entityID, activePos, matchId, accountId, default)))
+                {
+                    list.Add(new MainActionItem
+                    {
+                        type = "place",
+                        entityId = shortCardId,
+                        cardName = card.cardName,
+                        targetPos = activePos.ToString()
+                    });
+                }
+                if (TryCan(() => MatchUserOperations.CanPlaceCard(card.entityID, benchPos, matchId, accountId, default)))
+                {
+                    list.Add(new MainActionItem
+                    {
+                        type = "place",
+                        entityId = shortCardId,
+                        cardName = card.cardName,
+                        targetPos = benchPos.ToString()
+                    });
+                }
+            }
+
+            if (TryCan(() => MatchUserOperations.CanEndTurn(match, accountId, playerNum, default)) || match.canEndTurn)
+            {
+                list.Add(new MainActionItem { type = "endTurn" });
+            }
+
+            return list;
+        }
 
         foreach (var card in selfHand)
         {

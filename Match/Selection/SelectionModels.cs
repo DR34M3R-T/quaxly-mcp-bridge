@@ -16,7 +16,6 @@ internal sealed class SelectionPayload
 internal sealed class SelectionDetails
 {
     public string kind { get; set; } = string.Empty;
-    public string? originCard { get; set; }
     public string? prompt { get; set; }
     public string? mode { get; set; }
     public string? selectionType { get; set; }
@@ -92,6 +91,7 @@ internal sealed class SelectionCardItem
 internal sealed class EntitySelectionGroup
 {
     public int groupIndex { get; set; }
+    public string? pos { get; set; }
     public object? groupTag { get; set; }
     public int minAmount { get; set; }
     public int maxAmount { get; set; }
