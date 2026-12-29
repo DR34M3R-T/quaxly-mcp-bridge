@@ -91,7 +91,7 @@ internal static class CollectionService
         {
             return ApiError.Fail("DeckValidationManager is not initialized yet; cannot filter by format.");
         }
-        var filtered = new List<(CardDataRow row, int owned, bool exactMatch, List<string> formats)>();
+        var filtered = new List<(CardDataRow row, int owned, bool exactMatch, List<string> formats, string tag)>();
 
         foreach (var row in seen.Values)
         {
@@ -131,32 +131,22 @@ internal static class CollectionService
                 continue;
             }
 
-            if (!string.IsNullOrWhiteSpace(categoryFilter))
+            var tag = CardInfoService.GetCardTagBySourceId(row.CardID);
+            if (!MatchesCategoryFilter(
+                    categoryFilter,
+                    row.IsPokemonCard(),
+                    row.IsTrainerCard(),
+                    row.IsBasicEnergy(),
+                    row.IsSpecialEnergy(),
+                    tag))
             {
-                var cf = categoryFilter.Trim();
-                if (string.Equals(cf, "Pokemon", StringComparison.OrdinalIgnoreCase))
-                {
-                    if (!row.IsPokemonCard()) continue;
-                }
-                else if (string.Equals(cf, "Trainer", StringComparison.OrdinalIgnoreCase))
-                {
-                    if (!row.IsTrainerCard()) continue;
-                }
-                else if (string.Equals(cf, "Energy", StringComparison.OrdinalIgnoreCase))
-                {
-                    if (!row.IsBasicEnergy() && !row.IsSpecialEnergy()) continue;
-                }
-                else
-                {
-                    var tag = CardInfoService.GetCardTagBySourceId(row.CardID);
-                    if (!string.Equals(tag, cf, StringComparison.OrdinalIgnoreCase)) continue;
-                }
+                continue;
             }
 
             bool exact = qTrim is not null &&
                          (string.Equals(row.EnglishCardName, qTrim, StringComparison.OrdinalIgnoreCase) ||
                           string.Equals(row.LocalizedCardName, qTrim, StringComparison.OrdinalIgnoreCase));
-            filtered.Add((row, owned, exact, formats));
+            filtered.Add((row, owned, exact, formats, tag));
         }
 
         var ordered = filtered
@@ -177,7 +167,7 @@ internal static class CollectionService
                 displayNumber = x.row.DisplayCardNumber,
                 regulation = x.row.RegulationsSymbol,
                 formats = x.formats.Count > 0 ? x.formats : null,
-                tag = CardInfoService.GetCardTagBySourceId(x.row.CardID),
+                tag = x.tag,
                 owned = x.owned
             })
             .ToList();
@@ -189,6 +179,47 @@ internal static class CollectionService
             count = cards.Count,
             cards = cards
         };
+    }
+
+    internal static bool MatchesCategoryFilter(
+        string? categoryFilter,
+        bool isPokemon,
+        bool isTrainer,
+        bool isBasicEnergy,
+        bool isSpecialEnergy,
+        string? tag)
+    {
+        if (string.IsNullOrWhiteSpace(categoryFilter)) return true;
+
+        var normFilter = NormalizeCategoryToken(categoryFilter);
+        if (normFilter.Length == 0) return true;
+
+        if (normFilter is "pokemon" or "pokémon") return isPokemon;
+        if (normFilter == "trainer") return isTrainer;
+        if (normFilter == "energy") return isBasicEnergy || isSpecialEnergy;
+        if (normFilter == "basicenergy") return isBasicEnergy;
+        if (normFilter == "specialenergy") return isSpecialEnergy;
+
+        var normTag = NormalizeCategoryToken(tag);
+        if (normFilter is "basic" or "basicstage")
+        {
+            return isPokemon && normTag is "basic" or "basicstage";
+        }
+
+        return normTag.Length > 0 && string.Equals(normTag, normFilter, StringComparison.Ordinal);
+    }
+
+    private static string NormalizeCategoryToken(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+        var chars = new char[raw.Length];
+        int count = 0;
+        foreach (var ch in raw)
+        {
+            if (char.IsWhiteSpace(ch) || ch == '-' || ch == '_') continue;
+            chars[count++] = char.ToLowerInvariant(ch);
+        }
+        return new string(chars, 0, count);
     }
 
     internal static string? NormalizeFormatFilter(string? raw)

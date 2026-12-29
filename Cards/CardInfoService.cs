@@ -1,18 +1,75 @@
 using System.Text.RegularExpressions;
 using CardDatabase.DataAccess;
+using CardDatabase.DataAccess.CardFormat;
 
 namespace Quaxly.McpBridge.Cards;
 
 internal static class CardInfoService
 {
-    private static readonly Dictionary<string, CardDataRow?> RowCache = new(StringComparer.OrdinalIgnoreCase);
+    private static class RowCacheHolder
+    {
+        public static readonly Dictionary<string, CardDataRow?> Cache = new(StringComparer.OrdinalIgnoreCase);
+    }
     private static readonly Regex RichTextTagRegex = new("<[^>]+>", RegexOptions.Compiled);
+    private static readonly Regex SpriteTagRegex = new("<sprite\\b[^>]*\\bname\\s*=\\s*\"?([^\"\\s>]+)\"?[^>]*>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Dictionary<string, string> SpriteNameMap = new(StringComparer.OrdinalIgnoreCase)
+    {
+        // Energy/type sprites (from CardDataRowRichTextTransformer.energySpriteNameMappings)
+        { "grass", "{G}" },
+        { "fire", "{R}" },
+        { "water", "{W}" },
+        { "lightning", "{L}" },
+        { "psychic", "{P}" },
+        { "fighting", "{F}" },
+        { "darkness", "{D}" },
+        { "metal", "{M}" },
+        { "fairy", "{Y}" },
+        { "dragon", "{N}" },
+        { "colorless", "{C}" },
+        // Mechanic/card-suffix sprites (from CardDataRowRichTextTransformer)
+        { "ex", "ex" },
+        { "gx0", "GX" },
+        { "gx1", "GX" },
+        { "gx2", "GX" },
+        { "gx3", "GX" },
+        { "v", "V" },
+        { "v_atk", "V" },
+        { "vMax", "VMAX" },
+        { "vMax_atk", "VMAX" },
+        { "vStar", "VSTAR" },
+        { "vstar_atk", "VSTAR" },
+        { "vStar_PTBR", "VSTAR" },
+        { "vStar_IT", "VSTAR" },
+        { "vstar_atk_it", "VSTAR" },
+        { "vstar_atk_es", "VSTAR" },
+        { "vUnion", "V-UNION" },
+        { "vUnion_ES", "V-UNION" },
+        { "vUnion_IT", "V-UNION" },
+        { "vUnion_PTBR", "V-UNION" },
+        { "acespec", "ACE SPEC" },
+        { "acespec_fr", "ACE SPEC" },
+        { "acespec_it", "ACE SPEC" },
+        { "acespec_es", "ACE SPEC" },
+        { "acespec_de", "ACE SPEC" },
+        { "tag_team", "TAG TEAM" },
+        { "tag_team_atk_fr", "TAG TEAM" },
+        { "tag_team_atk_it", "TAG TEAM" },
+        { "tag_team_atk_es", "TAG TEAM" },
+        { "tag_team_atk_ptbr", "TAG TEAM" },
+        { "prism_star", "Prism Star" },
+        { "prism_white", "Prism Star" },
+        { "mega", "Mega" },
+        { "break_EN", "BREAK" },
+        { "break_EU", "BREAK" },
+        { "break_en_atk", "BREAK" },
+        { "break_eu_atk", "BREAK" }
+    };
 
     public static CardDataRow? TryGetCardRow(string? cardSourceId)
     {
         if (string.IsNullOrWhiteSpace(cardSourceId)) return null;
 
-        if (RowCache.TryGetValue(cardSourceId, out var cached))
+        if (RowCacheHolder.Cache.TryGetValue(cardSourceId, out var cached))
         {
             return cached;
         }
@@ -32,7 +89,7 @@ internal static class CardInfoService
         try
         {
             var row = db.TryGetCardFromDatabase(cardSourceId);
-            RowCache[cardSourceId] = row;
+            RowCacheHolder.Cache[cardSourceId] = row;
             return row;
         }
         catch
@@ -84,11 +141,19 @@ internal static class CardInfoService
             if (row.IsSpecialEnergy()) return "SpecialEnergy";
             if (row.IsPokemonCard())
             {
-                var st = row.CardStage.ToString();
-                return string.IsNullOrWhiteSpace(st) || st == "NONE" ? "Pokemon" : st;
+                return NormalizeStage(true, row.CardStage.ToString()) ?? "Pokemon";
             }
             if (row.IsTrainerCard())
             {
+                var formatNames = row.CardFormatFlags?
+                    .GetFormatDefinitionsOfSetFlags()?
+                    .Select(d => d.FormatName);
+                var resolved = ResolveTrainerTagFromFormatNames(formatNames);
+                if (!string.Equals(resolved, "Trainer", StringComparison.Ordinal))
+                {
+                    return resolved;
+                }
+
                 var cat = row.Category.ToString();
                 if (cat.IndexOf("Supporter", StringComparison.OrdinalIgnoreCase) >= 0) return "Supporter";
                 if (cat.IndexOf("Tool", StringComparison.OrdinalIgnoreCase) >= 0) return "Tool";
@@ -215,7 +280,7 @@ internal static class CardInfoService
             name = row.LocalizedCardName,
             englishName = row.EnglishCardName,
             category = row.Category.ToString(),
-            stage = row.CardStage.ToString(),
+            stage = NormalizeStage(row.IsPokemonCard(), row.CardStage.ToString()),
             types = ParseTyping(row.CardTyping),
             hp = row.HP,
             weakness = FormatModifier(row.WeaknessType, row.WeaknessAmount, "*"),
@@ -270,9 +335,55 @@ internal static class CardInfoService
         return $"{row.EnglishCardName}|{row.CardStage}|{row.HP}|{actSig}";
     }
 
+    internal static string? NormalizeStage(bool isPokemon, string? rawStage)
+    {
+        if (!isPokemon || string.IsNullOrWhiteSpace(rawStage)) return null;
+        var trimmed = rawStage.Trim();
+        if (string.Equals(trimmed, "NONE", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(trimmed, "<null>", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+        return trimmed;
+    }
+
+    internal static string ResolveTrainerTagFromFormatNames(IEnumerable<string?>? formatNames)
+    {
+        if (formatNames is null) return "Trainer";
+
+        bool hasSupporter = false;
+        bool hasTool = false;
+        bool hasStadium = false;
+        bool hasItem = false;
+
+        foreach (var raw in formatNames)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            var name = raw.Trim();
+            if (string.Equals(name, "Supporter", StringComparison.OrdinalIgnoreCase)) hasSupporter = true;
+            else if (string.Equals(name, "Tool", StringComparison.OrdinalIgnoreCase)) hasTool = true;
+            else if (string.Equals(name, "Stadium", StringComparison.OrdinalIgnoreCase)) hasStadium = true;
+            else if (string.Equals(name, "Item", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(name, "Item-Pokemon", StringComparison.OrdinalIgnoreCase)) hasItem = true;
+        }
+
+        if (hasSupporter) return "Supporter";
+        if (hasTool) return "Tool";
+        if (hasStadium) return "Stadium";
+        if (hasItem) return "Item";
+        return "Trainer";
+    }
+
+    private static string ReplaceSpriteTag(System.Text.RegularExpressions.Match match)
+    {
+        var name = match.Groups[1].Value;
+        return SpriteNameMap.TryGetValue(name, out var mapped) ? mapped : string.Empty;
+    }
+
     internal static string StripRichText(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
-        return RichTextTagRegex.Replace(raw, string.Empty).Trim();
+        var withSprites = SpriteTagRegex.Replace(raw, ReplaceSpriteTag);
+        return RichTextTagRegex.Replace(withSprites, string.Empty).Trim();
     }
 }

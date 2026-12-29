@@ -13,7 +13,7 @@ internal sealed class CardInfoItem
     public string? name { get; set; }
     public string? englishName { get; set; }
     public string category { get; set; } = string.Empty;
-    public string stage { get; set; } = string.Empty;
+    public string? stage { get; set; }
     public List<string> types { get; set; } = new();
     public int hp { get; set; }
     public string? weakness { get; set; }
