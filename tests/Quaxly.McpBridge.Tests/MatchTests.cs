@@ -1,5 +1,6 @@
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using Quaxly.McpBridge.Diagnostics;
 using Quaxly.McpBridge.Match.Actions;
 using Quaxly.McpBridge.Match.Selection;
 using Quaxly.McpBridge.Match.State;
@@ -343,6 +344,15 @@ internal static class MatchTests
             TestRunner.AssertEqual("Player1Discard", mixedZoneMultiTag.cards[1].pos);
             TestRunner.AssertEqual("Basic", mixedZoneMultiTag.cards[0].tag);
             TestRunner.AssertEqual("Item", mixedZoneMultiTag.cards[1].tag);
+        });
+
+        TestRunner.Run("DebugSnapshot: ResolveLogFilePath defaults to ~/.ptcg-mcp/debug and honors env override", () =>
+        {
+            var expectedDefault = Path.Combine("C:\\Users\\demo", ".ptcg-mcp", "debug", "bridge-snapshots.jsonl");
+            TestRunner.AssertEqual(expectedDefault, DebugSnapshot.ResolveLogFilePath(null, "C:\\Users\\demo"));
+            TestRunner.AssertEqual(expectedDefault, DebugSnapshot.ResolveLogFilePath("   ", "C:\\Users\\demo"));
+            var expectedOverride = Path.Combine("D:\\custom-debug", "bridge-snapshots.jsonl");
+            TestRunner.AssertEqual(expectedOverride, DebugSnapshot.ResolveLogFilePath("  D:\\custom-debug  ", "C:\\Users\\demo"));
         });
 
         TestRunner.Run("DTO Contract: ActionRequest deserialization", () =>

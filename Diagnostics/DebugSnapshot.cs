@@ -27,10 +27,17 @@ internal static class DebugSnapshot
 
     public static int HotkeyMarkCount => Volatile.Read(ref _hotkeyMarkCount);
 
-    public static string LogFilePath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "Quaxly.McpBridge",
-        "debug-snapshots.jsonl");
+    internal static string ResolveLogFilePath(string? envDebugDir, string userProfileDir)
+    {
+        var dir = !string.IsNullOrWhiteSpace(envDebugDir)
+            ? envDebugDir.Trim()
+            : Path.Combine(userProfileDir, ".ptcg-mcp", "debug");
+        return Path.Combine(dir, "bridge-snapshots.jsonl");
+    }
+
+    public static string LogFilePath => ResolveLogFilePath(
+        Environment.GetEnvironmentVariable("PTCG_MCP_DEBUG_DIR"),
+        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
 
     [DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int vKey);

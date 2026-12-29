@@ -108,7 +108,7 @@ dotnet build Quaxly.McpBridge.csproj -c Release `
 | `/decks/update` | `POST` | 修改卡组（改名、整表替换或 `changes` 增量 `add`/`remove`/`set`/`replace`，支持失败回滚与严格精确查找，返回 `playableModes` 与 `missingCards`） |
 | `/decks/delete` | `POST` | 按精确 `deckId` 或精确 `deckName` 删除卡组 |
 | `/cards` | `GET` | 按需查询卡库完整卡效与招式文本（`?ids=...&names=...`，逗号分隔） |
-| `/debug/snapshot` | `GET` | 抓取当前 Unity 内部诊断标志位与完整局面快照（同时支持游戏内按 **`F9`** 快捷键写入 `%LOCALAPPDATA%\Quaxly.McpBridge\debug-snapshots.jsonl`） |
+| `/debug/snapshot` | `GET` | 抓取当前 Unity 内部诊断标志位与完整局面快照（同时支持游戏内按 **`F9`** 快捷键写入 `~/.ptcg-mcp/debug/bridge-snapshots.jsonl`，可通过 `PTCG_MCP_DEBUG_DIR` 覆盖） |
 | `/debug/marks` | `GET` | 读取近期已标记的诊断快照记录（`?limit=20`） |
 
 ### `POST /action` 请求示例
