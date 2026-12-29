@@ -220,7 +220,6 @@ internal static class MatchTests
                 details = new SelectionDetails
                 {
                     kind = "EntitySelection",
-                    originCard = "Nest Ball",
                     totalMinAmount = 0,
                     totalMaxAmount = 1,
                     available = new List<EntitySelectionGroup>
@@ -228,6 +227,7 @@ internal static class MatchTests
                         new()
                         {
                             groupIndex = 0,
+                            pos = "Player1Deck",
                             groupTag = "Basic",
                             minAmount = 0,
                             maxAmount = 1,
@@ -238,8 +238,6 @@ internal static class MatchTests
                                 {
                                     cardName = "Ralts",
                                     cardSourceId = "sv1_084",
-                                    pos = "Player1Deck",
-                                    tag = "Basic",
                                     count = 2,
                                     entityIds = new List<string> { "e10", "e11" }
                                 }
@@ -255,10 +253,96 @@ internal static class MatchTests
             };
             var jo = JObject.Parse(JsonConvert.SerializeObject(sel, CompactJson));
             TestRunner.AssertEqual("sel-1", jo.Value<string>("selectionId"));
+            TestRunner.AssertEqual("Nest Ball", jo.Value<string>("originCard"));
             TestRunner.AssertEqual(30f, jo.Value<float>("selectionTime"));
-            TestRunner.AssertEqual("EntitySelection", jo["details"]!.Value<string>("kind"));
-            TestRunner.AssertEqual(2, jo["details"]!["available"]![0]!["cards"]![0]!.Value<int>("count"));
-            TestRunner.AssertEqual(1, jo["details"]!["unavailable"]!.Value<int>("unavailableTotal"));
+            var details = (JObject)jo["details"]!;
+            TestRunner.AssertEqual("EntitySelection", details.Value<string>("kind"));
+            TestRunner.AssertFalse(details.ContainsKey("originCard"), "details must omit redundant originCard");
+            TestRunner.AssertEqual("Player1Deck", details["available"]![0]!.Value<string>("pos"));
+            TestRunner.AssertEqual(2, details["available"]![0]!["cards"]![0]!.Value<int>("count"));
+            TestRunner.AssertEqual(1, details["unavailable"]!.Value<int>("unavailableTotal"));
+        });
+
+        TestRunner.Run("SelectionSerializer: IsPokemonTag filters energies, trainers, and unknown cards", () =>
+        {
+            TestRunner.AssertTrue(SelectionSerializer.IsPokemonTag("Pokemon"), "Pokemon");
+            TestRunner.AssertTrue(SelectionSerializer.IsPokemonTag("Basic"), "Basic");
+            TestRunner.AssertTrue(SelectionSerializer.IsPokemonTag("Stage1"), "Stage1");
+            TestRunner.AssertTrue(SelectionSerializer.IsPokemonTag("Stage2"), "Stage2");
+            TestRunner.AssertTrue(SelectionSerializer.IsPokemonTag("MEGA"), "MEGA");
+            TestRunner.AssertFalse(SelectionSerializer.IsPokemonTag("BasicEnergy"), "BasicEnergy");
+            TestRunner.AssertFalse(SelectionSerializer.IsPokemonTag("SpecialEnergy"), "SpecialEnergy");
+            TestRunner.AssertFalse(SelectionSerializer.IsPokemonTag("Item"), "Item");
+            TestRunner.AssertFalse(SelectionSerializer.IsPokemonTag("Supporter"), "Supporter");
+            TestRunner.AssertFalse(SelectionSerializer.IsPokemonTag("Tool"), "Tool");
+            TestRunner.AssertFalse(SelectionSerializer.IsPokemonTag("Stadium"), "Stadium");
+            TestRunner.AssertFalse(SelectionSerializer.IsPokemonTag("Trainer"), "Trainer");
+            TestRunner.AssertFalse(SelectionSerializer.IsPokemonTag("Card"), "Card");
+            TestRunner.AssertFalse(SelectionSerializer.IsPokemonTag(""), "empty");
+            TestRunner.AssertFalse(SelectionSerializer.IsPokemonTag(null), "null");
+        });
+
+        TestRunner.Run("ActionExecutor: IsSetupTransitionLag detects non-setup actions during setup", () =>
+        {
+            TestRunner.AssertFalse(ActionExecutor.IsSetupTransitionLag(false, false, true), "not setup phase");
+            TestRunner.AssertFalse(ActionExecutor.IsSetupTransitionLag(true, false, false), "normal setup (even when turnNumber is already 1)");
+            TestRunner.AssertFalse(ActionExecutor.IsSetupTransitionLag(true, true, false), "setup my turn");
+            TestRunner.AssertFalse(ActionExecutor.IsSetupTransitionLag(true, true, true), "isMyTurn already flipped true");
+            TestRunner.AssertTrue(ActionExecutor.IsSetupTransitionLag(true, false, true), "non-setup action lag");
+        });
+
+        TestRunner.Run("SelectionSerializer: IsHiddenZonePos separates hidden and public zones", () =>
+        {
+            TestRunner.AssertTrue(SelectionSerializer.IsHiddenZonePos("Player1Deck"), "Player1Deck");
+            TestRunner.AssertTrue(SelectionSerializer.IsHiddenZonePos("Player2Deck"), "Player2Deck");
+            TestRunner.AssertTrue(SelectionSerializer.IsHiddenZonePos("Player1Prize"), "Player1Prize");
+            TestRunner.AssertTrue(SelectionSerializer.IsHiddenZonePos("Player2Prize"), "Player2Prize");
+            TestRunner.AssertTrue(SelectionSerializer.IsHiddenZonePos("Unknown"), "Unknown");
+            TestRunner.AssertTrue(SelectionSerializer.IsHiddenZonePos("NONE"), "NONE");
+            TestRunner.AssertTrue(SelectionSerializer.IsHiddenZonePos(null), "null");
+            TestRunner.AssertFalse(SelectionSerializer.IsHiddenZonePos("Player1Hand"), "Player1Hand");
+            TestRunner.AssertFalse(SelectionSerializer.IsHiddenZonePos("Player1Discard"), "Player1Discard");
+            TestRunner.AssertFalse(SelectionSerializer.IsHiddenZonePos("Player1Active"), "Player1Active");
+            TestRunner.AssertFalse(SelectionSerializer.IsHiddenZonePos("Player1Bench"), "Player1Bench");
+            TestRunner.AssertFalse(SelectionSerializer.IsHiddenZonePos("Player1LostZone"), "Player1LostZone");
+            TestRunner.AssertFalse(SelectionSerializer.IsHiddenZonePos("BoardStadium"), "BoardStadium");
+        });
+
+        TestRunner.Run("SelectionSerializer: CompactEntitySelectionGroup hoists pos and deduplicates matching tag", () =>
+        {
+            var sameZoneSingleTag = new EntitySelectionGroup
+            {
+                groupIndex = 0,
+                groupTag = "Basic",
+                cards = new List<SelectionCardItem>
+                {
+                    new() { cardName = "Ralts", pos = "Player1Deck", tag = "Basic", count = 2 },
+                    new() { cardName = "Pidgey", pos = "Player1Deck", tag = "Basic", count = 1 }
+                }
+            };
+            SelectionSerializer.CompactEntitySelectionGroup(sameZoneSingleTag);
+            TestRunner.AssertEqual("Player1Deck", sameZoneSingleTag.pos);
+            TestRunner.AssertEqual<string?>(null, sameZoneSingleTag.cards[0].pos);
+            TestRunner.AssertEqual<string?>(null, sameZoneSingleTag.cards[1].pos);
+            TestRunner.AssertEqual<string?>(null, sameZoneSingleTag.cards[0].tag);
+            TestRunner.AssertEqual<string?>(null, sameZoneSingleTag.cards[1].tag);
+
+            var mixedZoneMultiTag = new EntitySelectionGroup
+            {
+                groupIndex = 1,
+                groupTag = new List<string> { "Basic", "Item" },
+                cards = new List<SelectionCardItem>
+                {
+                    new() { cardName = "Ralts", pos = "Player1Hand", tag = "Basic", count = 1 },
+                    new() { cardName = "Nest Ball", pos = "Player1Discard", tag = "Item", count = 1 }
+                }
+            };
+            SelectionSerializer.CompactEntitySelectionGroup(mixedZoneMultiTag);
+            TestRunner.AssertEqual<string?>(null, mixedZoneMultiTag.pos);
+            TestRunner.AssertEqual("Player1Hand", mixedZoneMultiTag.cards[0].pos);
+            TestRunner.AssertEqual("Player1Discard", mixedZoneMultiTag.cards[1].pos);
+            TestRunner.AssertEqual("Basic", mixedZoneMultiTag.cards[0].tag);
+            TestRunner.AssertEqual("Item", mixedZoneMultiTag.cards[1].tag);
         });
 
         TestRunner.Run("DTO Contract: ActionRequest deserialization", () =>

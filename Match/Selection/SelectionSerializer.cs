@@ -80,7 +80,6 @@ internal static class SelectionSerializer
         return new SelectionDetails
         {
             kind = "ActionSelection",
-            originCard = originCard,
             options = act.options.Select((opt, idx) =>
             {
                 var action = board.GetActionByGUID(opt.actionGUID);
@@ -120,7 +119,6 @@ internal static class SelectionSerializer
             TextSelection ts => new SelectionDetails
             {
                 kind = "TextSelection",
-                originCard = originCard,
                 selectionType = ts.selectionType.ToString(),
                 options = ts.options.Select((opt, idx) => new IndexedOption { index = idx, text = opt }).ToList()
             },
@@ -129,7 +127,6 @@ internal static class SelectionSerializer
             ReparentSelection rs => new SelectionDetails
             {
                 kind = "ReparentSelection",
-                originCard = originCard,
                 minReparented = rs.minReparentedOptions,
                 maxReparented = rs.maxReparentedOptions,
                 maxTargets = rs.maxTargets,
@@ -156,7 +153,6 @@ internal static class SelectionSerializer
             DamageSelection ds => new SelectionDetails
             {
                 kind = "DamageSelection",
-                originCard = originCard,
                 minSourceSelectionCount = ds.minSourceSelectionCount,
                 maxSourceSelectionCount = ds.maxSourceSelectionCount,
                 minTargetSelectionCount = ds.minTargetSelectionCount,
@@ -178,7 +174,7 @@ internal static class SelectionSerializer
                     currentDamageCounters = f.currentDamageCounters
                 }).ToList()
             },
-            _ => new SelectionDetails { kind = vs.GetType().Name, originCard = originCard }
+            _ => new SelectionDetails { kind = vs.GetType().Name }
         };
 
         return new SelectionPayload
@@ -205,7 +201,6 @@ internal static class SelectionSerializer
             return new SelectionDetails
             {
                 kind = "EntitySelection",
-                originCard = originCard,
                 revealOnly = true,
                 totalMinAmount = es.totalMinAmount,
                 totalMaxAmount = es.totalMaxAmount,
@@ -222,6 +217,7 @@ internal static class SelectionSerializer
         string selfBenchPos = isP1 ? nameof(BoardPos.Player1Bench) : nameof(BoardPos.Player2Bench);
         int validOptionCount = 0;
         bool allValidAreSelfBench = hasSelfBenchContext && !selfHasActive;
+        bool includesHiddenZone = false;
 
         for (int gi = 0; gi < es.selectionGroups.Count; gi++)
         {
@@ -238,6 +234,10 @@ internal static class SelectionSerializer
                 allValidIds.Add(opt.entityID);
                 var shortEntityId = ShortIdRegistry.ToEntityShortId(matchId, opt.entityID);
                 var info = ResolveSelectionCardInfo(board, activeOp, es, opt.cardAddress, opt.entityID);
+                if (IsHiddenZonePos(info?.Pos ?? opt.cardAddress?.pos.ToString()))
+                {
+                    includesHiddenZone = true;
+                }
                 if (info is null)
                 {
                     allValidAreSelfBench = false;
@@ -248,9 +248,10 @@ internal static class SelectionSerializer
 
                 tagsInGroup.Add(info.Tag);
 
-                var isBoardPokemon =
+                var isBoardPos =
                     info.Pos == nameof(BoardPos.Player1Active) || info.Pos == nameof(BoardPos.Player2Active) ||
                     info.Pos == nameof(BoardPos.Player1Bench) || info.Pos == nameof(BoardPos.Player2Bench);
+                var isBoardPokemon = isBoardPos && info.Entity is not null && IsPokemonEntity(info.Entity, info.Tag);
 
                 if (isBoardPokemon && info.Entity is not null)
                 {
@@ -309,7 +310,7 @@ internal static class SelectionSerializer
                 _ => tagsInGroup.ToList()
             };
 
-            availableGroups.Add(new EntitySelectionGroup
+            var group = new EntitySelectionGroup
             {
                 groupIndex = gi,
                 groupTag = groupTag,
@@ -317,7 +318,9 @@ internal static class SelectionSerializer
                 maxAmount = g.maxAmount,
                 availableTotal = g.validOptions.Count,
                 cards = cards
-            });
+            };
+            CompactEntitySelectionGroup(group);
+            availableGroups.Add(group);
         }
 
         // Build unavailable aligned object: { unavailableTotal, cards }
@@ -331,6 +334,10 @@ internal static class SelectionSerializer
             unavailTotal++;
 
             var info = ResolveSelectionCardInfo(board, activeOp, es, opt, opt.entityID);
+            if (IsHiddenZonePos(info?.Pos ?? opt.pos.ToString()))
+            {
+                includesHiddenZone = true;
+            }
             if (info is not null)
             {
                 if (unavailMap.TryGetValue(info.LogicId, out var idx))
@@ -360,17 +367,78 @@ internal static class SelectionSerializer
         return new SelectionDetails
         {
             kind = "EntitySelection",
-            originCard = originCard,
             prompt = inferredPrompt,
             totalMinAmount = es.totalMinAmount,
             totalMaxAmount = es.totalMaxAmount,
             available = availableGroups,
-            unavailable = unavailTotal > 0 ? new UnavailableCardsSummary
+            unavailable = includesHiddenZone && unavailTotal > 0 ? new UnavailableCardsSummary
             {
                 unavailableTotal = unavailTotal,
                 cards = unavailCards
             } : null
         };
+    }
+
+    internal static bool IsPokemonTag(string? tag)
+    {
+        if (string.IsNullOrWhiteSpace(tag)) return false;
+        return !string.Equals(tag, "BasicEnergy", StringComparison.OrdinalIgnoreCase) &&
+               !string.Equals(tag, "SpecialEnergy", StringComparison.OrdinalIgnoreCase) &&
+               !string.Equals(tag, "Item", StringComparison.OrdinalIgnoreCase) &&
+               !string.Equals(tag, "Supporter", StringComparison.OrdinalIgnoreCase) &&
+               !string.Equals(tag, "Tool", StringComparison.OrdinalIgnoreCase) &&
+               !string.Equals(tag, "Stadium", StringComparison.OrdinalIgnoreCase) &&
+               !string.Equals(tag, "Trainer", StringComparison.OrdinalIgnoreCase) &&
+               !string.Equals(tag, "Card", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsPokemonEntity(CardEntity? entity, string? tag)
+    {
+        if (entity?.cardSource?.cardFormat is { } fmt && fmt != CardFormat.NONE)
+        {
+            return fmt == CardFormat.Pokemon;
+        }
+        return IsPokemonTag(tag);
+    }
+
+    internal static bool IsHiddenZonePos(string? pos)
+    {
+        if (string.IsNullOrWhiteSpace(pos) ||
+            string.Equals(pos, "NONE", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(pos, "Unknown", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+        return string.Equals(pos, nameof(BoardPos.Player1Deck), StringComparison.Ordinal) ||
+               string.Equals(pos, nameof(BoardPos.Player2Deck), StringComparison.Ordinal) ||
+               string.Equals(pos, nameof(BoardPos.Player1Prize), StringComparison.Ordinal) ||
+               string.Equals(pos, nameof(BoardPos.Player2Prize), StringComparison.Ordinal);
+    }
+
+    internal static void CompactEntitySelectionGroup(EntitySelectionGroup group)
+    {
+        if (group.cards.Count == 0) return;
+
+        var firstPos = group.cards[0].pos;
+        if (!string.IsNullOrEmpty(firstPos) &&
+            group.cards.All(c => string.Equals(c.pos, firstPos, StringComparison.Ordinal)))
+        {
+            group.pos = firstPos;
+            foreach (var card in group.cards)
+            {
+                card.pos = null;
+            }
+        }
+
+        if (group.groupTag is string singleTag &&
+            !string.IsNullOrEmpty(singleTag) &&
+            group.cards.All(c => string.Equals(c.tag, singleTag, StringComparison.Ordinal)))
+        {
+            foreach (var card in group.cards)
+            {
+                card.tag = null;
+            }
+        }
     }
 
     private static SelectionCardItem DescribeSelectionAddress(MatchBoard board, InputRequestOperation? activeOp, EntitySelection? es, CardAddress? addr, string entityId, string? matchId)
