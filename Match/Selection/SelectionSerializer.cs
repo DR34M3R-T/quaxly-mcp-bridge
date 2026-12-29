@@ -388,6 +388,7 @@ internal static class SelectionSerializer
                !string.Equals(tag, "Supporter", StringComparison.OrdinalIgnoreCase) &&
                !string.Equals(tag, "Tool", StringComparison.OrdinalIgnoreCase) &&
                !string.Equals(tag, "Stadium", StringComparison.OrdinalIgnoreCase) &&
+               !string.Equals(tag, "Trainer", StringComparison.OrdinalIgnoreCase) &&
                !string.Equals(tag, "Card", StringComparison.OrdinalIgnoreCase);
     }
 

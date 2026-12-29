@@ -276,18 +276,19 @@ internal static class MatchTests
             TestRunner.AssertFalse(SelectionSerializer.IsPokemonTag("Supporter"), "Supporter");
             TestRunner.AssertFalse(SelectionSerializer.IsPokemonTag("Tool"), "Tool");
             TestRunner.AssertFalse(SelectionSerializer.IsPokemonTag("Stadium"), "Stadium");
+            TestRunner.AssertFalse(SelectionSerializer.IsPokemonTag("Trainer"), "Trainer");
             TestRunner.AssertFalse(SelectionSerializer.IsPokemonTag("Card"), "Card");
             TestRunner.AssertFalse(SelectionSerializer.IsPokemonTag(""), "empty");
             TestRunner.AssertFalse(SelectionSerializer.IsPokemonTag(null), "null");
         });
 
-        TestRunner.Run("ActionExecutor: IsSetupTransitionLag detects turn>=1 and non-setup actions", () =>
+        TestRunner.Run("ActionExecutor: IsSetupTransitionLag detects non-setup actions during setup", () =>
         {
-            TestRunner.AssertFalse(ActionExecutor.IsSetupTransitionLag(false, false, 1, true), "not setup phase");
-            TestRunner.AssertFalse(ActionExecutor.IsSetupTransitionLag(true, false, 0, false), "normal setup");
-            TestRunner.AssertFalse(ActionExecutor.IsSetupTransitionLag(true, true, 0, false), "setup my turn 0");
-            TestRunner.AssertTrue(ActionExecutor.IsSetupTransitionLag(true, false, 1, false), "turn >= 1 lag");
-            TestRunner.AssertTrue(ActionExecutor.IsSetupTransitionLag(true, false, 0, true), "non-setup action lag");
+            TestRunner.AssertFalse(ActionExecutor.IsSetupTransitionLag(false, false, true), "not setup phase");
+            TestRunner.AssertFalse(ActionExecutor.IsSetupTransitionLag(true, false, false), "normal setup (even when turnNumber is already 1)");
+            TestRunner.AssertFalse(ActionExecutor.IsSetupTransitionLag(true, true, false), "setup my turn");
+            TestRunner.AssertFalse(ActionExecutor.IsSetupTransitionLag(true, true, true), "isMyTurn already flipped true");
+            TestRunner.AssertTrue(ActionExecutor.IsSetupTransitionLag(true, false, true), "non-setup action lag");
         });
 
         TestRunner.Run("SelectionSerializer: IsHiddenZonePos separates hidden and public zones", () =>

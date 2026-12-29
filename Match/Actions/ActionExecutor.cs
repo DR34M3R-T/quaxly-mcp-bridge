@@ -86,8 +86,8 @@ internal static class ActionExecutor
         }
     }
 
-    internal static bool IsSetupTransitionLag(bool isSetupPhase, bool isMyTurn, int currentTurn, bool hasNonSetupAction) =>
-        isSetupPhase && (currentTurn >= 1 || (!isMyTurn && hasNonSetupAction));
+    internal static bool IsSetupTransitionLag(bool isSetupPhase, bool isMyTurn, bool hasNonSetupAction) =>
+        isSetupPhase && !isMyTurn && hasNonSetupAction;
 
     private static List<MainActionItem> EnumerateMainActions(MatchManager mm, MatchInfo match, MatchBoard board)
     {
@@ -116,10 +116,6 @@ internal static class ActionExecutor
 
         if (mm.IsSetupPhase)
         {
-            if (IsSetupTransitionLag(true, mm.IsMyTurn, BattleLogTracker.CurrentTurn, false))
-            {
-                return list;
-            }
             if (!mm.IsMyTurn)
             {
                 bool hasAttachDuringSetupLag = false;
@@ -135,7 +131,7 @@ internal static class ActionExecutor
                     }
                     if (hasAttachDuringSetupLag) break;
                 }
-                if (IsSetupTransitionLag(true, false, BattleLogTracker.CurrentTurn, hasAttachDuringSetupLag))
+                if (IsSetupTransitionLag(true, false, hasAttachDuringSetupLag))
                 {
                     return list;
                 }
